@@ -1,0 +1,45 @@
+login status 200
+draft islands before 0
+upload form inputs {"date":"date","time":"time","caption":"text","legacyTimestampField":false}
+after auto-save  {"status":"Saved as draft","buttons":["Publish album","Discard draft"],"notices":["3 albums · Drag rows or use ↑/↓ to reorder the wall","Wall order synced","Drop a folder of up to 20 images. Drafts appear on the preview wall with a dashed mat until published.","Saved Kyoto in autumn as draft","Names the album when you drop a single folder; several folders keep their folder names.","Client-only. Public visitors always follow NYC solar time.","Default is Beveled Glass. The wall mounts at most 20 prints per album.","No pending deletions."],"draftIslands":1,"cardTitle":"Kyoto in autumn"}
+after publish    {"status":"Published","draftIslands":0}
+discard before   {"cards":2,"draftIslands":1}
+discard after    {"cards":1,"draftIslands":0}
+--- admin requests (in order)
+  3441ms GET    /api/admin/wall-preview 
+  3441ms GET    /api/admin/wall-preview 
+  3790ms GET    /api/admin/albums 
+  5056ms POST   /api/admin/albums {"title":"Kyoto in autumn","expectedCount":3,"gridColumns":4}
+  6657ms PATCH  /api/admin/albums/d0001430-eb2d-4064-8f45-59f9a5b7b493 {"title":"Kyoto in autumn","cameraName":"","dateLabel":"Nov 28, 2026 · 8:30 PM","locationLabel":"Kyoto","soundtrackArtist":"","soundtrackTitle":"","soundtrackDurationSec":null}
+  7771ms GET    /api/admin/wall-preview 
+  7771ms GET    /api/admin/albums 
+  9758ms PATCH  /api/admin/albums/d0001430-eb2d-4064-8f45-59f9a5b7b493 {"status":"published"}
+  9813ms GET    /api/admin/wall-preview 
+  9813ms GET    /api/admin/albums 
+ 11763ms POST   /api/admin/albums {"title":"Kyoto in autumn","expectedCount":2,"gridColumns":4}
+ 11936ms PATCH  /api/admin/albums/07ac206d-7f0c-4461-8af5-47b35805c833 {"title":"Kyoto in autumn","cameraName":"","dateLabel":"Nov 28, 2026 · 8:30 PM","locationLabel":"Kyoto","soundtrackArtist":"","soundtrackTitle":"","soundtrackDurationSec":null}
+ 12004ms GET    /api/admin/wall-preview 
+ 12004ms GET    /api/admin/albums 
+ 13593ms DELETE /api/admin/albums/07ac206d-7f0c-4461-8af5-47b35805c833 
+ 13673ms GET    /api/admin/wall-preview 
+ 13673ms GET    /api/admin/albums 
+VERDICT {
+  "oneSavePatchPerAlbum": true,
+  "onePublishPatch": true,
+  "noticeNamesTheDraft": true,
+  "dateAndTimeAreNativeInputs": true,
+  "captionInputExists": true,
+  "captionNamedTheAlbum": true,
+  "savePatchHasCombinedDateLabel": true,
+  "savePatchHasNoStatus": true,
+  "savePatchCarriesLocation": true,
+  "cardReadsSavedAsDraft": true,
+  "noExtraButtons": true,
+  "previewRefetchedAfterSave": true,
+  "previewShowsDraftBadge": true,
+  "publishSendsOnlyStatus": true,
+  "publishedLeavesDraftIslands": true,
+  "noStatusDraftEver": true,
+  "discardSentDelete": true,
+  "discardRemovedCardAndDraft": true
+}

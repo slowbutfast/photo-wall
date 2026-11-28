@@ -334,3 +334,36 @@ Before any successful auto-save, Publish SHALL send all the optional fields, as 
 #### Scenario: Discard during an auto-save stays quiet
 - **WHEN** Discard draft is clicked while the auto-save PATCH is pending, and that PATCH later fails because the album is tombstoned
 - **THEN** no error SHALL be shown, and no card SHALL reappear
+
+### Requirement: Upload form uses native date and time inputs and an optional caption
+The Upload tab's metadata form SHALL offer:
+- a **Date** input (`type="date"`) and a **Time** input (`type="time"`), in place of the free-text "Timestamp" field, both optional;
+- an optional **Caption** text input.
+
+**Date and time.** The two inputs SHALL be persisted as the single combined label the Album Editor writes, `formatCombinedDateLabel(dateIso, time24)`: `Nov 28, 2026 · 8:30 PM`, with no stray separator when only one half is set, and an empty label when neither is. The auto-save and Publish SHALL compare and send that formatted label.
+
+**Caption.** When one folder is dropped, a non-empty trimmed caption SHALL be the album title, used for `POST /api/admin/albums`, the card header and every later `PATCH`. When several folders are dropped, every album SHALL keep its folder name. An empty caption falls back to the folder name, then to `Untitled Album`. The caption is read when the album is created, so editing it afterwards doesn't rename an existing draft. The form SHALL show a hint saying that the caption names a single dropped folder.
+
+#### Scenario: Date and time are native inputs
+- **WHEN** a curator opens the Upload tab
+- **THEN** the form SHALL contain an input of type `date` and an input of type `time` and SHALL NOT contain a free-text "Timestamp" field
+
+#### Scenario: Date and time are saved as the combined label
+- **WHEN** the curator picks `2026-11-28` and `20:30` and an upload completes
+- **THEN** the auto-save PATCH SHALL carry `dateLabel: 'Nov 28, 2026 · 8:30 PM'`, and with only the date picked it SHALL carry `dateLabel: 'Nov 28, 2026'`
+
+#### Scenario: A date change after the auto-save is carried by Publish
+- **WHEN** after the auto-save the curator changes the Date input and clicks Publish album
+- **THEN** the publish PATCH SHALL contain `status: 'published'` and the new formatted `dateLabel`, and no other unchanged optional field
+
+#### Scenario: Caption names a single dropped album
+- **WHEN** the curator types `Kyoto in autumn` as the caption and drops one folder named `IMG_2026`
+- **THEN** the album SHALL be created with title `Kyoto in autumn`, the card SHALL show that title, and the auto-save PATCH SHALL carry it
+
+#### Scenario: Multiple folders keep their folder names
+- **WHEN** a caption is set and two folders are dropped together
+- **THEN** each album SHALL keep its own folder name as its title
+
+#### Scenario: Empty caption keeps today's behaviour
+- **WHEN** the caption is empty or whitespace
+- **THEN** the album title SHALL be the folder name, or `Untitled Album` when there is none

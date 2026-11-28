@@ -9,8 +9,9 @@ A completed upload now saves itself as a draft in Curator Studio, with no new bu
 - **Publish:** it sends `status: 'published'` plus only the fields that differ from the auto-saved settings, so edits made in Exhibitions survive.
 - **Races:** Publish and Discard guard on the synchronously updated draft ref, and a discarded card ignores late save results.
 - **Unchanged:** no API, DB or dependency change. `git diff 5188316 -- src/app src/db` is empty.
+- **Scope extension (maintainer request, same PR):** the Upload form's free-text "Timestamp" field is now a Date input and a Time input like the Album Editor's, saved through the same `formatCombinedDateLabel`, and a new optional Caption input names the album when a single folder is dropped. See §8.
 
-**Result:** full suite 818/818 across 57 files; tsc, eslint and the production build exit 0. On local dev, the real Studio passed all 14 end-to-end checks (§4), including the draft badge appearing on the preview wall straight after the upload.
+**Result:** full suite 833/833 across 57 files; tsc, eslint and the production build exit 0. On local dev, the real Studio passed all 18 end-to-end checks (§4, §8), including the draft badge appearing on the preview wall straight after the upload.
 
 **Not verified:** the Exhibitions-tab edit that Publish must preserve was not driven in a browser. It's covered by the diff-body unit tests (§3). Nothing here needs a device.
 
@@ -52,7 +53,7 @@ Also covered, from the requirement text:
 | The real flow sends exactly one save per album | **Verified.** Requests in order: `POST` album → `PATCH` (no status) → preview and list refetch; `PATCH {"status":"published"}` → refetch; second album `POST` → `PATCH` → refetch → `DELETE` → refetch. | `logs/3.2-studio-autosave.log` |
 | `@testing-library/react` is available | **No.** The component test drives `react-dom/client` with `act`, as `MacroIsland.test.tsx` does. No dependency was added. | `package.json` unchanged |
 
-**Edited existing assertions:** none. `routes.test.ts` and every pre-existing test are unedited and green.
+**Edited existing assertions:** none in the original implementation. The scope extension edited three of this change's own assertions (§8). `routes.test.ts` and every other pre-existing test are unedited and green.
 
 **Verdict block from the live run** (all `true`): one save PATCH per album, one publish PATCH, the notice names the draft, the save PATCH has no `status` and carries the location, the card reads `Saved as draft`, no extra buttons, the preview refetched after the save, the draft badge appears, publish sends only `status`, publishing removes the draft island, no `status: 'draft'` anywhere, discard sends one `DELETE`, and discard removes the card and the draft island.
 
@@ -79,3 +80,46 @@ All under `logs/` (screenshots and the harness under `parity/`):
 - `3.1-vitest-full.log`: 57 files, 818 tests passed.
 - `3.1-tsc.log`, `3.1-eslint.log`, `3.1-build.log`: all exit 0.
 - `3.2-studio-autosave.log`: the live Studio run with its request log and verdict block.
+
+## 8. Scope extension: native date and time inputs and a caption
+
+Requested after the first implementation (research.md, Source material). Requirement: "Upload form uses native date and time inputs and an optional caption". Commit `ff7b53b`.
+
+### Audit matrix
+
+| Scenario | Verified by | Result |
+| :--- | :--- | :--- |
+| Date and time are native inputs | `FolderDropzone.autosave.test.tsx` › offers date and time inputs instead of a free-text timestamp (`input[type="date"]#upload-date`, `input[type="time"]#upload-time`, no `October 2025` placeholder, no "Timestamp" text); Playwright: `{"date":"date","time":"time","caption":"text","legacyTimestampField":false}` | PASS |
+| Date and time are saved as the combined label | `FolderDropzone.autosave.test.tsx` › saves the picked date and time as the combined label (`Nov 28, 2026 · 8:30 PM`) and › saves a date alone without a stray separator (`Nov 28, 2026`); `folderDropzoneDraft.test.ts` › combines date and time like the Album Editor, › has no stray separator; Playwright: the save PATCH carried `dateLabel: "Nov 28, 2026 · 8:30 PM"` | PASS |
+| A date change after the auto-save is carried by Publish | `FolderDropzone.autosave.test.tsx` › carries only the Upload-form edits made after the auto-save (`{ status, dateLabel: 'Mar 2, 2026' }`); `folderDropzoneDraft.test.ts` › re-sends the label when only the time changed, › does not re-send an unchanged date and time | PASS |
+| Caption names a single dropped album | `FolderDropzone.autosave.test.tsx` › names a single dropped album with the caption (POST body title, card header, PATCH title and the notice all `Kyoto in autumn`); `folderDropzoneDraft.test.ts` › `resolveAlbumTitle` uses the caption for a single folder and trims it; Playwright: POST title, save PATCH title and card header all `Kyoto in autumn` | PASS |
+| Multiple folders keep their folder names | `folderDropzoneDraft.test.ts` › `resolveAlbumTitle` keeps each folder name when several folders are dropped (2 and 5 groups) | PASS (unit). A multi-folder drop wasn't driven in a browser: the file-input path yields one group |
+| Empty caption keeps today's behaviour | `folderDropzoneDraft.test.ts` › falls back to the folder name, then Untitled Album (empty, whitespace, no folder); `FolderDropzone.autosave.test.tsx` › keeps the Untitled Album fallback for an empty or blank caption | PASS |
+
+Also covered: the caption never appears in a PATCH body (`folderDropzoneDraft.test.ts`), and the form shows the hint that the caption names a single dropped folder (the autosave test and the screenshot).
+
+### Resolved findings
+
+| Finding | Outcome | Evidence |
+| :--- | :--- | :--- |
+| The Album Editor's inputs are native | **Verified.** `type="date"` and `type="time"` at `AlbumEditor.tsx:895-917`, combined by `formatCombinedDateLabel` (`photoOrderState.ts:169`). The Upload form reuses that helper, so both write the same label format. | Source |
+| The route accepts the combined label | **Verified live.** The PATCH with `dateLabel: "Nov 28, 2026 · 8:30 PM"` returned 200 and the draft's placard on the wall shows `Nov 28, 2026 · 8:30 PM`. | `logs/4.6-studio-form.log`, `parity/studio-after-autosave.png` |
+| One form feeds every album in a drop | **Design decision.** The caption applies to a single-folder drop only (architecture D7), and the form says so. A per-album caption would need per-card editing. | architecture.md D7 |
+
+### Edited existing assertions (this change's own tests)
+
+All in this change's two test files, because `OptionalSettings.dateLabel` (a free-text string) became `dateIso` and `time24`:
+- `folderDropzoneDraft.test.ts`: the `SETTINGS` fixture (`dateLabel: 'October 2025'` → `dateIso: '2025-10-14'`, `time24: ''`, plus `caption: ''`); the full-body expectation (`dateLabel: 'October 2025'` → `'Oct 14, 2025'`); the changed-field case (`dateLabel: 'Spring 2026'` → `dateIso: '2026-03-02'`, expecting `'Mar 2, 2026'`).
+- `FolderDropzone.autosave.test.tsx`: the post-auto-save date edit goes through `#upload-date` instead of the old free-text placeholder, expecting `'Mar 2, 2026'`.
+
+No test outside this change was edited.
+
+### Gates and live run
+
+- Red run before implementation: `logs/4.2-tdd-red.log` (16 failed, 22 passed).
+- Full suite: `logs/4.6-vitest-full.log`, 57 files and 833 tests passed. `logs/4.6-tsc.log`, `logs/4.6-eslint.log`, `logs/4.6-build.log`: all exit 0.
+- Live Studio (local dev, throwaway DB and uploads outside the repo): `logs/4.6-studio-form.log`, all 18 verdicts `true`, including `dateAndTimeAreNativeInputs`, `captionNamedTheAlbum` and `savePatchHasCombinedDateLabel`. Screenshots in `parity/` were regenerated by this run.
+
+### Pending
+
+None blocking. The native pickers render per browser (the screenshot is Chromium's `11/28/2026` and `08:30 PM`); Safari and Firefox pickers weren't viewed.

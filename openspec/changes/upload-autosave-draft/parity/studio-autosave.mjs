@@ -87,6 +87,16 @@ const baselineDrafts = await draftIslands();
 console.log('draft islands before', baselineDrafts);
 
 // --- Flow 1 -------------------------------------------------------------
+const inputKinds = await page.evaluate(() => ({
+  date: document.querySelector('#upload-date')?.getAttribute('type') ?? null,
+  time: document.querySelector('#upload-time')?.getAttribute('type') ?? null,
+  caption: document.querySelector('#upload-caption')?.getAttribute('type') ?? null,
+  legacyTimestampField: Boolean(document.querySelector('input[placeholder="October 2025"]')),
+}));
+console.log('upload form inputs', JSON.stringify(inputKinds));
+await page.locator('#upload-caption').fill('Kyoto in autumn');
+await page.locator('#upload-date').fill('2026-11-28');
+await page.locator('#upload-time').fill('20:30');
 await page.locator('input[placeholder="Shibuya, Tokyo"]').fill('Kyoto');
 await page.locator('input[type="file"]').setInputFiles(ALBUM_ONE);
 await page.waitForFunction(
@@ -100,10 +110,12 @@ const afterSave = {
   buttons: await buttonLabels(),
   notices: await page.evaluate(() => Array.from(document.querySelectorAll('.admin-note')).map((el) => el.textContent)),
   draftIslands: await draftIslands(),
+  cardTitle: await page.evaluate(() => document.querySelector('.admin-draft-header strong')?.textContent ?? null),
 };
 console.log('after auto-save ', JSON.stringify(afterSave));
 await page.screenshot({ path: path.join(HERE, 'studio-after-autosave.png') });
 
+const createPost = log.find((entry) => entry.method === 'POST' && entry.path.endsWith('/api/admin/albums'));
 const patchesAfterSave = log.filter((entry) => entry.method === 'PATCH');
 const savePatch = patchesAfterSave[0];
 const refreshesAfterSave = log.filter(
@@ -147,7 +159,11 @@ const patches = log.filter((entry) => entry.method === 'PATCH');
 const verdict = {
   oneSavePatchPerAlbum: patches.filter((entry) => !('status' in entry.body)).length === 2,
   onePublishPatch: patches.filter((entry) => entry.body?.status === 'published').length === 1,
-  noticeNamesTheDraft: afterSave.notices.some((text) => text === 'Saved Untitled Album as draft'),
+  noticeNamesTheDraft: afterSave.notices.some((text) => text === 'Saved Kyoto in autumn as draft'),
+  dateAndTimeAreNativeInputs: inputKinds.date === 'date' && inputKinds.time === 'time' && !inputKinds.legacyTimestampField,
+  captionInputExists: inputKinds.caption === 'text',
+  captionNamedTheAlbum: createPost?.body?.title === 'Kyoto in autumn' && savePatch?.body?.title === 'Kyoto in autumn' && afterSave.cardTitle === 'Kyoto in autumn',
+  savePatchHasCombinedDateLabel: savePatch?.body?.dateLabel === 'Nov 28, 2026 · 8:30 PM',
   savePatchHasNoStatus: Boolean(savePatch) && !('status' in savePatch.body),
   savePatchCarriesLocation: savePatch?.body?.locationLabel === 'Kyoto',
   cardReadsSavedAsDraft: afterSave.status === 'Saved as draft',

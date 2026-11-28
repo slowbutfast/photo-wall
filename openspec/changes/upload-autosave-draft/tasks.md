@@ -63,4 +63,4 @@ Added 2026-11-28 at the maintainer's request, on the same PR. Verification is re
 - [x] 4.3 Implement D6: the settings shape, the combined label in `buildAlbumPatchBody`, and the Date and Time inputs.
 - [x] 4.4 Implement D7: `resolveAlbumTitle`, the Caption input and its hint, wired into `beginUpload`.
 - [x] 4.5 Run the admin tests, `tsc` and `eslint` until green. Commit with explicit paths: `feat(studio): native date and time inputs and a caption on the upload form`.
-- [ ] 4.6 Re-run the full gates, and re-run `parity/studio-autosave.mjs` extended for the new inputs (date and time picked, caption set), on local dev only. Save to `logs/4.6-*.log`. Update verification.md (matrix rows for the six new scenarios, the edited assertions, the new log list).
+- [x] 4.6 Re-run the full gates, and re-run `parity/studio-autosave.mjs` extended for the new inputs (date and time picked, caption set), on local dev only. Save to `logs/4.6-*.log`. Update verification.md (matrix rows for the six new scenarios, the edited assertions, the new log list).
