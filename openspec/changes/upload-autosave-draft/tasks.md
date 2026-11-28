@@ -53,3 +53,14 @@ All line numbers are on `5188316` (`origin/main`). Re-read each file before edit
   - resolved assumptions (including `nullableString('')`);
   - a nomenclature audit (draft against Draft card, auto-save, saved settings, Studio refresh);
   - verbatim logs.
+
+## 4. Scope extension: native date/time inputs and a caption input
+
+Added 2026-11-28 at the maintainer's request, on the same PR. Verification is repeated at the end of this group.
+
+- [x] 4.1 Update the Target Context Map additions: `FolderDropzone.tsx` (the `OptionalSettings` shape, `EMPTY_SETTINGS`, `buildAlbumPatchBody`, `beginUpload`, the form markup) imports `formatCombinedDateLabel` from `./photoOrderState`. No other file changes.
+- [x] 4.2 Update the tests first and confirm they fail: `folderDropzoneDraft.test.ts` (date label, `resolveAlbumTitle`) and `FolderDropzone.autosave.test.tsx` (inputs, combined label, caption). Save to `logs/4.2-tdd-red.log`. The existing assertions that used the free-text date are updated, and each edit is justified in verification.md.
+- [x] 4.3 Implement D6: the settings shape, the combined label in `buildAlbumPatchBody`, and the Date and Time inputs.
+- [x] 4.4 Implement D7: `resolveAlbumTitle`, the Caption input and its hint, wired into `beginUpload`.
+- [x] 4.5 Run the admin tests, `tsc` and `eslint` until green. Commit with explicit paths: `feat(studio): native date and time inputs and a caption on the upload form`.
+- [ ] 4.6 Re-run the full gates, and re-run `parity/studio-autosave.mjs` extended for the new inputs (date and time picked, caption set), on local dev only. Save to `logs/4.6-*.log`. Update verification.md (matrix rows for the six new scenarios, the edited assertions, the new log list).

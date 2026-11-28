@@ -26,6 +26,17 @@ Runner: `npx vitest run`. Try `safe-test` first, and fall back to the direct ser
     - After an auto-save, Publish with an unchanged form: the body is `{ status: 'published' }` only.
     - Discard while the auto-save is pending, and the PATCH then rejects: no error text, the card is gone, `onWallChanged` is called.
     - Without the `onWallChanged` prop: the `useWallStore.refreshWall` spy is called instead.
+- **Date, time and caption** (scope extension):
+  - **`folderDropzoneDraft.test.ts`:**
+    - `buildAlbumPatchBody` emits `dateLabel` as the combined label: `Nov 28, 2026 · 8:30 PM` for date and time, `Nov 28, 2026` for date only, `''` for neither.
+    - A changed time alone re-sends `dateLabel`; an unchanged date and time doesn't.
+    - `resolveAlbumTitle`: a caption wins for one folder, loses for two or more, falls back to the folder name, then `Untitled Album`, and whitespace-only counts as empty.
+  - **`FolderDropzone.autosave.test.tsx`:**
+    - The form has `input[type="date"]` and `input[type="time"]` and no input with the `October 2025` placeholder.
+    - Picking date and time gives the combined label in the auto-save PATCH.
+    - A date change after the auto-save gives a publish body of exactly `{ status, dateLabel }`.
+    - A caption names the album: the `POST` body title, the card header and the PATCH title all equal it.
+    - An empty caption keeps `Untitled Album`.
 - **API regression:** `npx vitest run src/app/api/__tests__/routes.test.ts` stays green, with no edits.
 - **Full gates:** `npx vitest run`, `npx tsc --noEmit`, `npx eslint .`, `npm run build`.
 

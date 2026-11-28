@@ -101,6 +101,18 @@ Auto-save and publish errors both use the existing `publishError` field, since t
 - `getDraftStatusLabel({ published, saving, failed, savedSettings !== null, allDone, done, total })` is pure and exported, and implements the spec's precedence.
 - **Why `failed` comes before `Saved as draft`:** a later retry that fails again must not keep showing a stale success.
 
+### D6. Date and time are two form fields, one persisted label
+- `OptionalSettings` replaces `dateLabel: string` with `dateIso: string` and `time24: string`, and gains `caption: string`.
+- `buildAlbumPatchBody` computes `dateLabel` as `formatCombinedDateLabel(dateIso, time24)`, imported from `photoOrderState.ts`, the same helper the Album Editor uses. The "changed since the last save" comparison runs on the formatted label, so a time-only edit that formats identically isn't re-sent.
+- The labels sent for an empty date and time are `''`, as before. The route turns that into `null`.
+- **Alternative rejected:** keeping a free-text label and parsing it. The editor's own rule is that legacy text is never guessed at (`parseCombinedDateLabel`).
+
+### D7. The caption is read at creation, for single-folder drops
+- `resolveAlbumTitle(caption, folder, groupCount)` is pure and exported: a trimmed non-empty caption wins when `groupCount === 1`; otherwise the folder name; otherwise `Untitled Album`.
+- `beginUpload` calls it once per group, from `settingsRef.current.caption`, before `createAlbum`. The title then flows through `Draft.title` to the card and every PATCH, so nothing else changes.
+- **Why creation time:** the album row and the card header are created before any file uploads, and the title is already sent on every PATCH from `Draft.title`. Re-reading the caption later would rename a draft behind the curator's back.
+- **Why single-folder only:** the form is shared by every album in a drop (research.md, Raised but not acted on).
+
 ## Risks / Trade-offs
 
 - **[The Upload form is shared by every card in a multi-folder drop]** → Each card snapshots the form at its own auto-save. Publish diffs against that card's snapshot. The form remains one shared form, which is today's UX and out of scope.

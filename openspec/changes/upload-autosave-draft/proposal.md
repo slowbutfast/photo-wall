@@ -18,6 +18,8 @@ Today, after an upload finishes in Curator Studio, the album exists server-side 
 - **Races.** Publish is a no-op while an auto-save is in flight. The check reads `draftsRef`, not render state. A card being discarded ignores a late auto-save result.
 - **Status label order:** Published, Saving…, N failed, Saved as draft, Ready to publish, progress.
 - **No new buttons.** Retry, Publish and Discard stay as they are.
+- **Native date and time inputs.** The Upload form's free-text "Timestamp" field becomes a Date input and a Time input (`type="date"`, `type="time"`), like the Album Editor's. They're stored as the same combined label the editor writes (`Nov 28, 2026 · 8:30 PM`), through the existing `formatCombinedDateLabel`.
+- **Caption input.** A new optional "Caption" field names the album. It's used when a single folder is dropped; several folders keep their folder names, and a hint says so. Empty falls back to the folder name, then `Untitled Album`, as today.
 - **No API changes.**
 
 ## Capabilities
@@ -26,13 +28,13 @@ Today, after an upload finishes in Curator Studio, the album exists server-side 
 - None.
 
 ### Modified Capabilities
-- `gallery-hud-and-curator-ui`: adds the requirement "Upload auto-saves completed albums as drafts and syncs the Studio preview".
+- `gallery-hud-and-curator-ui`: adds the requirements "Upload auto-saves completed albums as drafts and syncs the Studio preview" and "Upload form uses native date and time inputs and an optional caption".
 
 ## Impact
 
 - **Code:** `src/components/admin/FolderDropzone.tsx` and `src/components/admin/CuratorStudio.tsx`.
 - **Tests:**
-  - `src/components/admin/__tests__/folderDropzoneDraft.test.ts` `[NEW]`: the pure helpers;
+  - `src/components/admin/__tests__/folderDropzoneDraft.test.ts` `[NEW]`: the pure helpers (including `resolveAlbumTitle` and the date label);
   - `src/components/admin/__tests__/FolderDropzone.autosave.test.tsx` `[NEW]`: behaviour with mocked `fetch`.
 - **APIs, DB, dependencies:** none.
 - **Isolated** from the other two changes in this batch.

@@ -122,6 +122,14 @@ function setInput(placeholder: string, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+function setInputById(id: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(`#${id}`);
+  if (!input) throw new Error(`no input #${id}`);
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 async function drop(names: string[]) {
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error('no file input');
@@ -204,6 +212,58 @@ describe('auto-save when every upload is done', () => {
   });
 });
 
+describe('form inputs: native date and time, and a caption', () => {
+  it('offers date and time inputs instead of a free-text timestamp', async () => {
+    await render(vi.fn(async () => {}));
+    expect(host.querySelector('input[type="date"]#upload-date')).not.toBeNull();
+    expect(host.querySelector('input[type="time"]#upload-time')).not.toBeNull();
+    expect(host.querySelector('input[placeholder="October 2025"]')).toBeNull();
+    expect(text()).not.toContain('Timestamp');
+  });
+
+  it('saves the picked date and time as the combined label', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-date', '2026-11-28');
+    setInputById('upload-time', '20:30');
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    expect(patches()[0].body?.dateLabel).toBe('Nov 28, 2026 · 8:30 PM');
+  });
+
+  it('saves a date alone without a stray separator', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-date', '2026-11-28');
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    expect(patches()[0].body?.dateLabel).toBe('Nov 28, 2026');
+  });
+
+  it('names a single dropped album with the caption', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-caption', 'Kyoto in autumn');
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    const created = requests.find((request) => request.method === 'POST' && request.url.endsWith('/api/admin/albums'));
+    expect(created?.body?.title).toBe('Kyoto in autumn');
+    expect(host.querySelector('.admin-draft-header strong')?.textContent).toBe('Kyoto in autumn');
+    expect(patches()[0].body?.title).toBe('Kyoto in autumn');
+    expect(text()).toContain('Saved Kyoto in autumn as draft');
+  });
+
+  it('keeps the Untitled Album fallback for an empty or blank caption', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-caption', '   ');
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    expect(host.querySelector('.admin-draft-header strong')?.textContent).toBe('Untitled Album');
+  });
+
+  it('explains that the caption names a single dropped folder', async () => {
+    await render(vi.fn(async () => {}));
+    expect(text()).toContain('several folders keep their folder names');
+  });
+});
+
 describe('partial upload and retry', () => {
   it('refreshes the preview but sends no metadata while a file has failed', async () => {
     failingFiles.add('bad.jpg');
@@ -253,10 +313,10 @@ describe('publish after an auto-save', () => {
 
   it('carries only the Upload-form edits made after the auto-save', async () => {
     await savedCard();
-    setInput('October 2025', 'Spring 2026');
+    setInputById('upload-date', '2026-03-02');
     await click('Publish album');
     await waitFor(() => text().includes('Published'), 'Published');
-    expect(patches()[1].body).toEqual({ status: 'published', dateLabel: 'Spring 2026' });
+    expect(patches()[1].body).toEqual({ status: 'published', dateLabel: 'Mar 2, 2026' });
   });
 
   it('never sends status draft in any request', async () => {

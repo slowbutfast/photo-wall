@@ -35,6 +35,7 @@ import {
   type DataTransferItemLike,
   type FolderContents,
 } from './folderReader';
+import { formatCombinedDateLabel } from './photoOrderState';
 import {
   ensurePrepared,
   formatUploadHttpError,
@@ -73,8 +74,13 @@ interface Draft {
 }
 
 export interface OptionalSettings {
+  /** Names the album when one folder is dropped; read at creation, never PATCHed. */
+  caption: string;
   cameraName: string;
-  dateLabel: string;
+  /** Native date input value (`YYYY-MM-DD`), or ''. */
+  dateIso: string;
+  /** Native time input value (`HH:MM`), or ''. */
+  time24: string;
   locationLabel: string;
   youtubeUrl: string;
   artist: string;
@@ -84,8 +90,10 @@ export interface OptionalSettings {
 }
 
 const EMPTY_SETTINGS: OptionalSettings = {
+  caption: '',
   cameraName: '',
-  dateLabel: '',
+  dateIso: '',
+  time24: '',
   locationLabel: '',
   youtubeUrl: '',
   artist: '',
@@ -206,7 +214,11 @@ export function buildAlbumPatchBody(
 
   const fields: Array<[string, unknown, unknown]> = [
     ['cameraName', settings.cameraName, since?.cameraName],
-    ['dateLabel', settings.dateLabel, since?.dateLabel],
+    [
+      'dateLabel',
+      formatCombinedDateLabel(settings.dateIso, settings.time24),
+      since ? formatCombinedDateLabel(since.dateIso, since.time24) : undefined,
+    ],
     ['locationLabel', settings.locationLabel, since?.locationLabel],
     ['soundtrackArtist', settings.artist, since?.artist],
     ['soundtrackTitle', settings.song, since?.song],
@@ -223,6 +235,18 @@ export function buildAlbumPatchBody(
     body.youtubeVideoId = null;
   }
   return body;
+}
+
+/**
+ * Album title for one dropped group. The Upload form is shared by every album in
+ * a drop, so the caption names the album only when a single folder is dropped;
+ * several folders keep their folder names. Empty falls back to the folder name,
+ * then `Untitled Album`.
+ */
+export function resolveAlbumTitle(caption: string, folder: string, groupCount: number): string {
+  const trimmed = caption.trim();
+  if (groupCount === 1 && trimmed) return trimmed;
+  return folder || 'Untitled Album';
 }
 
 /** Status text on an Upload card. Precedence matters: a failure beats a stale "saved". */
@@ -547,7 +571,7 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
           continue;
         }
 
-        const title = group.folder || 'Untitled Album';
+        const title = resolveAlbumTitle(settingsRef.current.caption, group.folder, groups.length);
         const albumId = await createAlbum(title, accepted.length);
         if (!albumId) {
           setNotice('Could not create the album draft. Are you still signed in?');
@@ -751,30 +775,59 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
       {busy ? <p className="admin-note">Uploading…</p> : null}
       {notice ? <p className="admin-note">{notice}</p> : null}
 
+      <label className="admin-field" htmlFor="upload-caption">
+        <span>Caption (optional)</span>
+        <input
+          id="upload-caption"
+          type="text"
+          value={settings.caption}
+          onChange={(event) =>
+            setSettings((previous) => ({ ...previous, caption: event.target.value }))
+          }
+          placeholder="Defaults to the folder name"
+        />
+      </label>
+      <p className="admin-note">
+        Names the album when you drop a single folder; several folders keep their folder names.
+      </p>
+
       <div className="admin-field-grid">
-        <label className="admin-field">
-          <span>Timestamp (optional)</span>
+        <label className="admin-field" htmlFor="upload-date">
+          <span>Date (optional)</span>
           <input
-            type="text"
-            value={settings.dateLabel}
+            id="upload-date"
+            type="date"
+            value={settings.dateIso}
             onChange={(event) =>
-              setSettings((previous) => ({ ...previous, dateLabel: event.target.value }))
+              setSettings((previous) => ({ ...previous, dateIso: event.target.value }))
             }
-            placeholder="October 2025"
           />
         </label>
-        <label className="admin-field">
-          <span>Geotag / Location (optional)</span>
+        <label className="admin-field" htmlFor="upload-time">
+          <span>Time (optional)</span>
           <input
-            type="text"
-            value={settings.locationLabel}
+            id="upload-time"
+            type="time"
+            value={settings.time24}
             onChange={(event) =>
-              setSettings((previous) => ({ ...previous, locationLabel: event.target.value }))
+              setSettings((previous) => ({ ...previous, time24: event.target.value }))
             }
-            placeholder="Shibuya, Tokyo"
           />
         </label>
       </div>
+
+      <label className="admin-field" htmlFor="upload-location">
+        <span>Geotag / Location (optional)</span>
+        <input
+          id="upload-location"
+          type="text"
+          value={settings.locationLabel}
+          onChange={(event) =>
+            setSettings((previous) => ({ ...previous, locationLabel: event.target.value }))
+          }
+          placeholder="Shibuya, Tokyo"
+        />
+      </label>
 
       <div className="admin-field-grid">
         <label className="admin-field admin-field-wide">
