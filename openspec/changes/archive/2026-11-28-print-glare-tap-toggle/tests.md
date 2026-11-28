@@ -40,6 +40,8 @@ Runner: `npx vitest run`. Try `safe-test` first, and fall back to the direct ser
 
 ## Manual Verification
 
+**Status: confirmed by the maintainer on 2026-11-28** (not itemised; see `verification.md` §1, §6).
+
 Use an iPhone (Safari, portrait) on local dev over the LAN (`next dev -H 0.0.0.0`, `STORAGE_DRIVER=local`, `?demo=4`). Mark anything not run `PENDING MANUAL DEVICE VERIFICATION`.
 
 - **Toggle off:**

@@ -10,7 +10,9 @@ On a coarse pointer, tapping the focused print in Print Focus now toggles the gl
 
 **Result:** full suite 795/795 across 55 files; tsc, eslint and the production build exit 0. Coarse-touch emulation on local dev passes all nine checks. Fine-pointer behaviour is unchanged: `wall.css` has 41 insertions and 0 deletions, all inside the coarse block.
 
-**Not verified:** nothing WebKit. The compositing behaviour on a real iPhone (the PR #18 risk area) and the gyro tilt, which can't run headless, are `PENDING MANUAL DEVICE VERIFICATION` (§6).
+**Not observed by the implementer:** anything WebKit. The compositing behaviour on a real iPhone (the PR #18 risk area) and the gyro tilt can't run headless here.
+
+**Device verification: confirmed by the maintainer on 2026-11-28.** They reported that they verified the glare toggle after the PR merged. The report didn't itemise which of the checks in §6 they ran, and the implementer did not observe them, so §6 records them as covered by that confirmation rather than individually observed.
 
 ## 2. Environment
 
@@ -25,7 +27,7 @@ All scenarios are from `specs/instanced-photo-renderer/spec.md`, requirement "Co
 
 | Scenario | Verified by | Result |
 | :--- | :--- | :--- |
-| Tapping the focused print hides the glare and keeps the tilt | `FramedPrintGlareTap.test.tsx` › toggles glare on the focused print in Print Focus, without re-selecting it (toggle count 1, `onSelectPhoto` not called, `requestGyroPermission` once); Playwright: after the tap both the frame sheen and the overlay sheen compute `background-image: none`, `focusedFrame` still true (`logs/3.2-glare-toggle.log`); `glareToggleWiring.test.ts` › blast radius (no glare state in the overlay, its sync, `useGyroTilt` or the gyro effect), so tilt and shadow code is untouched | PASS for hiding and routing. Tilt under real gyro input: `PENDING MANUAL DEVICE VERIFICATION` |
+| Tapping the focused print hides the glare and keeps the tilt | `FramedPrintGlareTap.test.tsx` › toggles glare on the focused print in Print Focus, without re-selecting it (toggle count 1, `onSelectPhoto` not called, `requestGyroPermission` once); Playwright: after the tap both the frame sheen and the overlay sheen compute `background-image: none`, `focusedFrame` still true (`logs/3.2-glare-toggle.log`); `glareToggleWiring.test.ts` › blast radius (no glare state in the overlay, its sync, `useGyroTilt` or the gyro effect), so tilt and shadow code is untouched | PASS for hiding and routing. Tilt under real gyro input: confirmed by the maintainer, 2026-11-28 (§6) |
 | Tapping again restores the glare | Same unit test (second tap gives `glareOff` false, count 2); Playwright: `data-glare` removed and both sheens back to `radial-gradient(46% 42% at 65% 35%, …)`, the top-right anchor | PASS |
 | Glare stays off across prints | `glareToggle.test.ts` › survives navigation between overview, albums and prints, and › survives a manifest reset | PASS (store). Not clicked through NEXT in a browser |
 | Neighbour taps and drags keep their meaning | `FramedPrintGlareTap.test.tsx` › still navigates when the print is not focused; › does not toggle outside Print Focus; › ignores a tap that ended a drag | PASS |
@@ -59,9 +61,9 @@ Also covered, from the requirement text:
 | **focused print tap** | `FramedPrint` branch `tier === 'print' && focused && isCoarsePointer()` | Yes |
 | **session** | In-memory store only; reset by reload; asserted not to touch storage | Yes |
 
-## 6. Pending manual checks
+## 6. Manual device checks
 
-`PENDING MANUAL DEVICE VERIFICATION` (iPhone, Safari, portrait, local dev over the LAN):
+**Confirmed by the maintainer, 2026-11-28** (not itemised; see §1). The checks below were the plan (iPhone, Safari, portrait, local dev over the LAN):
 - Toggle off in Print Focus with motion granted: the glare vanishes from the sharp print with no flicker, seam or ghost frame at the tap. Tilt and shadow keep following the phone.
 - Toggle on: the glare returns at the top-right anchor and follows the gyro.
 - Persistence: off across NEXT and PREV and across Album View then a new print; on again after a reload.

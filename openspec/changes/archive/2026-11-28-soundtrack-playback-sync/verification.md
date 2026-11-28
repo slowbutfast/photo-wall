@@ -12,7 +12,9 @@ The placard timecode now follows the YouTube player instead of a clock started b
 
 **Result:** the full suite passes (770/770 across 51 files), and tsc, eslint and the production build exit 0. The reported bug scenario was reproduced live on local dev and behaved as specified (§4).
 
-**Not verified:** playback itself (state `1`) was never reached in this sandbox, so the live cadence of position reports during real playback is unconfirmed. Safari and Firefox refusal behaviour and the iPhone checks are `PENDING MANUAL DEVICE VERIFICATION` (§6).
+**Not observed by the implementer:** playback itself (state `1`) was never reached in this sandbox, so the live cadence of position reports during real playback, Safari and Firefox refusal behaviour and iPhone inline playback were not seen here.
+
+**Device verification: confirmed by the maintainer on 2026-11-28.** They reported that they verified the soundtrack sync after the PR merged. The report didn't itemise which of the checks in §6 they ran, and the implementer did not observe them, so §6 records them as covered by that confirmation rather than individually observed.
 
 ## 2. Environment
 
@@ -63,8 +65,8 @@ The marquee's code is unchanged. It keys its first hold off the `playing` flag (
 | :--- | :--- | :--- |
 | The raw `listening` post works through `youtube-nocookie.com` with `enablejsapi=1&origin=…` | **Verified.** The embed answered within about 60 ms of `load` with `initialDelivery`, `onReady` and `infoDelivery` carrying `playerState` and `currentTime`. Repeated posts get `alreadyInitialized`, so the retry stops at the first message. | `logs/1.1-bridge-spike.log` |
 | The maintainer's intermittent failure is autoplay refusal or a player that never starts | **Reproduced the failure mode live.** In this sandbox the embed reports `playerState: -1`, then `onError` with code `150` (embedding disabled for that video), and never reaches `1`. The old code would have shown the timer running to about `0:12` over the 12 s window. The new code held `0:00 / 3:25` for all 12 s and lifted the capture layer at about 1.5 s. | `logs/3.2-live-sync.log` |
-| `infoDelivery` arrives often enough during playback (about every 250–500 ms) to re-anchor the clock | **Still unverified.** No playable video was reachable (headless Chromium from a datacenter IP got `errorCode: "auth"` in the spike and `150` in the live run), so state `1` was never observed. The design doesn't need a particular cadence: interpolation covers the gaps, and a reported position that drifts more than 0.75 s re-anchors. | `logs/1.1-bridge-spike.log`, `logs/3.2-live-sync.log` |
-| `onStateChange` fires on the first PLAYING transition | **Unverified** for the same reason. The parser accepts it, and `infoDelivery.playerState` carries the same information. | — |
+| `infoDelivery` arrives often enough during playback (about every 250–500 ms) to re-anchor the clock | **Unverified in the sandbox; the maintainer later confirmed the soundtrack sync (2026-11-28, not itemised).** No playable video was reachable (headless Chromium from a datacenter IP got `errorCode: "auth"` in the spike and `150` in the live run), so state `1` was never observed. The design doesn't need a particular cadence: interpolation covers the gaps, and a reported position that drifts more than 0.75 s re-anchors. | `logs/1.1-bridge-spike.log`, `logs/3.2-live-sync.log` |
+| `onStateChange` fires on the first PLAYING transition | **Unverified in the sandbox** for the same reason. The parser accepts it, and `infoDelivery.playerState` carries the same information. | — |
 
 **Edited existing assertions** (all in `soundtrackState.test.ts`, justified by the redefinition of `playing`):
 - The `playingA()` fixture now also delivers `player-state 1`, so every "while playing" assertion keeps its meaning.
@@ -87,9 +89,9 @@ Nothing else was edited.
 | **autoplay refused** | `AUTOPLAY_REFUSAL_MS`, the debug line, and the lift in `SoundtrackPlaque` | Yes |
 | **bridge unavailable** | `BRIDGE_SILENCE_MS`, `bridge-unavailable` | Yes |
 
-## 6. Pending manual checks
+## 6. Manual device checks
 
-`PENDING MANUAL DEVICE VERIFICATION`:
+**Confirmed by the maintainer, 2026-11-28** (not itemised; see §1). The checks below were the plan:
 - Safari and Firefox desktop with default autoplay blocking: the timecode stays `0:00`, the layer lifts in about 1.5 s, one click on YouTube's play button starts playback, and the timecode starts within 1 s of the video.
 - Chrome desktop with a playable video: the timecode stays within 1 s of YouTube's own time display across a pause, a seek to 2:00 and a resume.
 - iPhone Safari: playback stays inline and the timecode matches the video.
