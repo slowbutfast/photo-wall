@@ -122,6 +122,34 @@ const refreshesAfterSave = log.filter(
   (entry) => entry.t >= (savePatch?.t ?? 0) && entry.method === 'GET' && /wall-preview|\/albums$/.test(entry.path),
 );
 
+// --- Live edits after the upload: the form is still attached to this album ---
+const postsBeforeEdit = log.filter((entry) => entry.method === 'POST' && entry.path.endsWith('/api/admin/albums')).length;
+const patchesBeforeEdit = log.filter((entry) => entry.method === 'PATCH').length;
+await page.locator('#upload-caption').fill('Kyoto at night');
+await page.locator('input[placeholder="Shibuya, Tokyo"]').fill('Gion, Kyoto');
+await page.locator('#upload-time').fill('21:45');
+await page.waitForFunction(
+  () => document.querySelector('.admin-draft-header strong')?.textContent === 'Kyoto at night',
+  null,
+  { timeout: 30000 },
+);
+await page.waitForFunction(
+  () => document.querySelector('.admin-draft-status')?.textContent === 'Saved as draft',
+  null,
+  { timeout: 30000 },
+);
+await page.waitForTimeout(2000); // let the preview refetch land
+const liveEditPatches = log.filter((entry) => entry.method === 'PATCH').slice(patchesBeforeEdit);
+const afterLiveEdit = {
+  status: await statusText(),
+  cardTitle: await page.evaluate(() => document.querySelector('.admin-draft-header strong')?.textContent ?? null),
+  previewMentionsNewTitle: await page.evaluate(() =>
+    (document.querySelector('.studio-canvas-root')?.textContent ?? '').includes('Kyoto at night')),
+  newAlbumsCreated: log.filter((entry) => entry.method === 'POST' && entry.path.endsWith('/api/admin/albums')).length - postsBeforeEdit,
+};
+console.log('after live edit ', JSON.stringify(afterLiveEdit), JSON.stringify(liveEditPatches.map((entry) => entry.body)));
+await page.screenshot({ path: path.join(HERE, 'studio-after-live-edit.png') });
+
 await page.getByRole('button', { name: 'Publish album' }).click();
 await page.waitForFunction(
   () => document.querySelector('.admin-draft-status')?.textContent === 'Published',
@@ -129,7 +157,7 @@ await page.waitForFunction(
   { timeout: 30000 },
 );
 await page.waitForTimeout(1500);
-const publishPatch = log.filter((entry) => entry.method === 'PATCH')[1];
+const publishPatch = log.filter((entry) => entry.method === 'PATCH').find((entry) => entry.body?.status === 'published');
 const afterPublish = { status: await statusText(), draftIslands: await draftIslands() };
 console.log('after publish   ', JSON.stringify(afterPublish));
 await page.screenshot({ path: path.join(HERE, 'studio-after-publish.png') });
@@ -157,7 +185,13 @@ for (const entry of log) console.log(`${String(entry.t).padStart(6)}ms ${entry.m
 
 const patches = log.filter((entry) => entry.method === 'PATCH');
 const verdict = {
-  oneSavePatchPerAlbum: patches.filter((entry) => !('status' in entry.body)).length === 2,
+  saveAndLiveEditPatches: patches.filter((entry) => !('status' in entry.body)).length === 3,
+  liveEditIsOnePatchToTheSameAlbum: liveEditPatches.length === 1 && liveEditPatches[0].path === savePatch?.path,
+  liveEditCarriesOnlyChangedFields: JSON.stringify(Object.keys(liveEditPatches[0]?.body ?? {}).sort()) === JSON.stringify(['dateLabel', 'locationLabel', 'title']),
+  liveEditValues: liveEditPatches[0]?.body?.title === 'Kyoto at night' && liveEditPatches[0]?.body?.locationLabel === 'Gion, Kyoto' && liveEditPatches[0]?.body?.dateLabel === 'Nov 28, 2026 · 9:45 PM',
+  liveEditCreatedNoAlbum: afterLiveEdit.newAlbumsCreated === 0,
+  liveEditRenamedCardAndPreview: afterLiveEdit.cardTitle === 'Kyoto at night' && afterLiveEdit.previewMentionsNewTitle,
+  liveEditReadsSavedAsDraft: afterLiveEdit.status === 'Saved as draft',
   onePublishPatch: patches.filter((entry) => entry.body?.status === 'published').length === 1,
   noticeNamesTheDraft: afterSave.notices.some((text) => text === 'Saved Kyoto in autumn as draft'),
   dateAndTimeAreNativeInputs: inputKinds.date === 'date' && inputKinds.time === 'time' && !inputKinds.legacyTimestampField,

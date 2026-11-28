@@ -1,0 +1,55 @@
+login status 200
+draft islands before 0
+upload form inputs {"date":"date","time":"time","caption":"text","legacyTimestampField":false}
+after auto-save  {"status":"Saved as draft","buttons":["Publish album","Discard draft"],"notices":["4 albums · Drag rows or use ↑/↓ to reorder the wall","Wall order synced","Drop a folder of up to 20 images. Drafts appear on the preview wall with a dashed mat until published.","Saved Kyoto in autumn as draft","Names the album when you drop a single folder; several folders keep their folder names.","Client-only. Public visitors always follow NYC solar time.","Default is Beveled Glass. The wall mounts at most 20 prints per album.","No pending deletions."],"draftIslands":1,"cardTitle":"Kyoto in autumn"}
+after live edit  {"status":"Saved as draft","cardTitle":"Kyoto at night","previewMentionsNewTitle":true,"newAlbumsCreated":0} [{"title":"Kyoto at night","dateLabel":"Nov 28, 2026 · 9:45 PM","locationLabel":"Gion, Kyoto"}]
+after publish    {"status":"Published","draftIslands":0}
+discard before   {"cards":2,"draftIslands":1}
+discard after    {"cards":1,"draftIslands":0}
+--- admin requests (in order)
+  3231ms GET    /api/admin/wall-preview 
+  3232ms GET    /api/admin/wall-preview 
+  3501ms GET    /api/admin/albums 
+  4887ms POST   /api/admin/albums {"title":"Kyoto in autumn","expectedCount":3,"gridColumns":4}
+  6585ms PATCH  /api/admin/albums/864fee86-ec07-4ae8-a04b-d24b96f6da93 {"title":"Kyoto in autumn","cameraName":"","dateLabel":"Nov 28, 2026 · 8:30 PM","locationLabel":"Kyoto","soundtrackArtist":"","soundtrackTitle":"","soundtrackDurationSec":null}
+  7681ms GET    /api/admin/wall-preview 
+  7681ms GET    /api/admin/albums 
+ 10149ms PATCH  /api/admin/albums/864fee86-ec07-4ae8-a04b-d24b96f6da93 {"title":"Kyoto at night","dateLabel":"Nov 28, 2026 · 9:45 PM","locationLabel":"Gion, Kyoto"}
+ 10243ms GET    /api/admin/wall-preview 
+ 10243ms GET    /api/admin/albums 
+ 12722ms PATCH  /api/admin/albums/864fee86-ec07-4ae8-a04b-d24b96f6da93 {"status":"published"}
+ 12788ms GET    /api/admin/wall-preview 
+ 12788ms GET    /api/admin/albums 
+ 14708ms POST   /api/admin/albums {"title":"Kyoto at night","expectedCount":2,"gridColumns":4}
+ 14903ms PATCH  /api/admin/albums/565b7449-efc0-4d38-a56c-fb359636fecd {"title":"Kyoto at night","cameraName":"","dateLabel":"Nov 28, 2026 · 9:45 PM","locationLabel":"Gion, Kyoto","soundtrackArtist":"","soundtrackTitle":"","soundtrackDurationSec":null}
+ 14999ms GET    /api/admin/wall-preview 
+ 14999ms GET    /api/admin/albums 
+ 16555ms DELETE /api/admin/albums/565b7449-efc0-4d38-a56c-fb359636fecd 
+ 16625ms GET    /api/admin/wall-preview 
+ 16625ms GET    /api/admin/albums 
+VERDICT {
+  "saveAndLiveEditPatches": true,
+  "liveEditIsOnePatchToTheSameAlbum": true,
+  "liveEditCarriesOnlyChangedFields": true,
+  "liveEditValues": true,
+  "liveEditCreatedNoAlbum": true,
+  "liveEditRenamedCardAndPreview": true,
+  "liveEditReadsSavedAsDraft": true,
+  "onePublishPatch": true,
+  "noticeNamesTheDraft": true,
+  "dateAndTimeAreNativeInputs": true,
+  "captionInputExists": true,
+  "captionNamedTheAlbum": true,
+  "savePatchHasCombinedDateLabel": true,
+  "savePatchHasNoStatus": true,
+  "savePatchCarriesLocation": true,
+  "cardReadsSavedAsDraft": true,
+  "noExtraButtons": true,
+  "previewRefetchedAfterSave": true,
+  "previewShowsDraftBadge": true,
+  "publishSendsOnlyStatus": true,
+  "publishedLeavesDraftIslands": true,
+  "noStatusDraftEver": true,
+  "discardSentDelete": true,
+  "discardRemovedCardAndDraft": true
+}

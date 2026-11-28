@@ -9,9 +9,10 @@ A completed upload now saves itself as a draft in Curator Studio, with no new bu
 - **Publish:** it sends `status: 'published'` plus only the fields that differ from the auto-saved settings, so edits made in Exhibitions survive.
 - **Races:** Publish and Discard guard on the synchronously updated draft ref, and a discarded card ignores late save results.
 - **Unchanged:** no API, DB or dependency change. `git diff 5188316 -- src/app src/db` is empty.
-- **Scope extension (maintainer request, same PR):** the Upload form's free-text "Timestamp" field is now a Date input and a Time input like the Album Editor's, saved through the same `formatCombinedDateLabel`, and a new optional Caption input names the album when a single folder is dropped. See §8.
+- **Second scope extension:** the form stays attached to the albums of the latest drop: values entered while files upload go into the auto-save, and later edits are PATCHed to the same draft after a 500 ms debounce. See §9.
+- **First scope extension (maintainer request, same PR):** the Upload form's free-text "Timestamp" field is now a Date input and a Time input like the Album Editor's, saved through the same `formatCombinedDateLabel`, and a new optional Caption input names the album when a single folder is dropped. See §8.
 
-**Result:** full suite 833/833 across 57 files; tsc, eslint and the production build exit 0. On local dev, the real Studio passed all 18 end-to-end checks (§4, §8), including the draft badge appearing on the preview wall straight after the upload.
+**Result:** full suite 843/843 across 57 files; tsc, eslint and the production build exit 0. On local dev, the real Studio passed all 24 end-to-end checks (§4, §8, §9), including the draft badge appearing on the preview wall straight after the upload.
 
 **Not verified:** the Exhibitions-tab edit that Publish must preserve was not driven in a browser. It's covered by the diff-body unit tests (§3). Nothing here needs a device.
 
@@ -123,3 +124,45 @@ No test outside this change was edited.
 ### Pending
 
 None blocking. The native pickers render per browser (the screenshot is Chromium's `11/28/2026` and `08:30 PM`); Safari and Firefox pickers weren't viewed.
+
+## 9. Scope extension: the form stays attached to the album being uploaded
+
+Requested after the previous extension (research.md, second scope extension). Requirement: "Upload form edits apply to the album being uploaded or already uploaded". Commit `3fd1454`. Design: architecture D8.
+
+Before this, the form mattered only when an upload completed and when Publish was clicked, and the caption was frozen at creation. Now it follows the **current albums**: those of the latest drop that are not published or discarded.
+
+### Audit matrix
+
+| Scenario | Verified by | Result |
+| :--- | :--- | :--- |
+| Fields filled while the upload runs are saved with the album | `FolderDropzone.autosave.test.tsx` › applies fields filled while the files are still uploading (uploads held open, caption and date entered, card title follows at once with no PATCH yet, then one POST in total and an auto-save carrying `title: 'Kyoto'` and `dateLabel: 'Nov 28, 2026'`) | PASS |
+| A field changed after the upload is saved to the same album | `FolderDropzone.autosave.test.tsx` › saves a field changed after the upload to the same album, with no new album (second PATCH to the same URL, body exactly `{ dateLabel: '9:15 AM' }`, one POST, back to `Saved as draft`, `onWallChanged` called again); Playwright: one PATCH to the same album with `title`, `dateLabel`, `locationLabel` only, zero new albums, and the card and the preview wall both show the new title (`parity/studio-after-live-edit.png`) | PASS |
+| A caption change renames a saved single-folder draft | `FolderDropzone.autosave.test.tsx` › renames a saved single-folder draft when the caption changes (body `{ title: 'Kyoto' }`, header renamed); Playwright: `Kyoto in autumn` → `Kyoto at night` | PASS |
+| Typing quickly sends one request | `FolderDropzone.autosave.test.tsx` › sends one request for several quick edits (three keystrokes, one PATCH `{ locationLabel: 'Kyo' }`, still one after waiting further) | PASS |
+| An edit during a save is not lost | `FolderDropzone.autosave.test.tsx` › does not lose an edit made while the auto-save is in flight (edit while `Saving…`, gate opened, follow-up PATCH `{ locationLabel: 'Osaka' }`) | PASS |
+| Published, discarded and earlier albums are left alone | `FolderDropzone.autosave.test.tsx` › leaves a published album alone (no PATCH after Publish) and › attaches edits only to the albums of the latest drop (two drops, the edit reaches `album-2` only). Discarded cards are excluded by `isCurrent` and covered by the existing Discard tests | PASS |
+| A multi-folder drop shares fields but not the caption | `FolderDropzone.autosave.test.tsx` › shares fields across a multi-folder drop but not the caption (two folders dropped through a mocked folder reader: titles stay `folder-1` and `folder-2` after caption edits, a Location edit PATCHes both albums with only `locationLabel`) | PASS (unit; a real multi-folder drop wasn't driven in a browser) |
+| Publish carries a pending edit | `FolderDropzone.autosave.test.tsx` › carries a pending edit with Publish (edit then immediate Publish gives `{ status: 'published', locationLabel: 'Nara' }`) | PASS |
+
+### Resolved findings
+
+| Finding | Outcome | Evidence |
+| :--- | :--- | :--- |
+| After a live edit, Publish still sends only `status` | **Verified live.** The edit PATCH updates `savedSettings`, so Publish's diff is empty. | `logs/5.4-studio-live-edit.log`: `PATCH {"status":"published"}` |
+| A second drop takes over the form | **By design.** The first drop's albums stop following the form as soon as the next drop creates an album, and Publish or Discard also detaches an album. After publishing, the form (whose values are not cleared) feeds the next album's auto-save, as before. | architecture D8; the live log shows album 2 created with the earlier values |
+| `react-hooks/set-state-in-effect` | The form effect only schedules timers and the card-title update runs from a 0 ms timer callback, so no state is set in an effect body. Handlers are reached through a ref refreshed each render. | `eslint` clean |
+
+### Edited existing assertions
+
+None. All new cases were added; the existing ones, including the first extension's, still pass unedited. Harness changes in the same test file, with no assertion change: album ids are now incrementing (`album-1`, `album-2`) instead of constant, uploads can be held open, and the folder reader can be mocked for a multi-folder drop.
+
+### Gates and live run
+
+- Red run before implementation: `logs/5.1-tdd-red.log` (7 failed, 20 passed; the failures are timeouts for the missing sync).
+- The behaviour file was run three times in a row, 27/27 each, to check the 500 ms debounce isn't flaky.
+- Full suite: `logs/5.4-vitest-full.log`, 57 files and 843 tests passed. `logs/5.4-tsc.log`, `logs/5.4-eslint.log`, `logs/5.4-build.log`: all exit 0.
+- Live Studio (local dev, throwaway DB and uploads outside the repo): `logs/5.4-studio-live-edit.log`, all 24 verdicts `true`.
+
+### Pending
+
+None blocking. Editing during a real, slow upload wasn't driven in a browser (the demo photos upload in about a second); that path is covered by the held-upload unit test.
