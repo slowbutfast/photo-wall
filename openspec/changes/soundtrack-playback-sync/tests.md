@@ -45,7 +45,7 @@ Use local dev only (`STORAGE_DRIVER=local`, local DB, an album with a soundtrack
 - **Protocol spike (task 1.1):**
   - **WHEN** a Playwright Chromium page on local dev (with network) mounts a `youtube-nocookie` embed with `enablejsapi=1&origin=…` and posts `listening`.
   - **THEN** record in research.md the first five messages received: their `event` names, whether `info.playerState` and `info.currentTime` are present, and the cadence. If none arrive, stop and report.
-- **Autoplay refused** (`PENDING MANUAL VERIFICATION` unless reproducible headlessly):
+- **Autoplay refused** (covered by the maintainer's confirmation, 2026-11-28; not itemised):
   - **WHEN** in Safari or Firefox desktop (default autoplay blocking), with `?debugSoundtrack=1`, you click an unplayed facade.
   - **THEN** the console shows `-1` or `5` and the timecode stays `0:00`. Within about 1.5 s, one click on YouTube's play button starts audio, and the timecode starts within 1 s of the video.
 - **Autoplay allowed:**
@@ -55,6 +55,6 @@ Use local dev only (`STORAGE_DRIVER=local`, local DB, an album with a soundtrack
 - **Wall gestures:**
   - **WHEN** a video is buffering or playing and you wheel or drag over the plaque.
   - **THEN** the wall pans and zooms, as before.
-- **iPhone Safari** (`PENDING MANUAL DEVICE VERIFICATION`):
+- **iPhone Safari** (covered by the maintainer's confirmation, 2026-11-28; not itemised):
   - **WHEN** you tap a facade.
   - **THEN** playback stays inline, and the timecode matches the video.
