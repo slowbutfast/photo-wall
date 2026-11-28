@@ -1,0 +1,302 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+Both esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored. The following esbuild options were set: `{ jsx: 'automatic' }`
+
+ RUN  v5.1.1 /home/node/global-sandbox/projects/photo-wall/.claude/worktrees/wall-polish-batch
+
+stderr | src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > publish after an auto-save > carries only the Upload-form edits made after the auto-save
+An update to FolderDropzone inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx (17 tests | 7 failed) 474ms
+   ❯ form inputs: native date and time, and a caption (6)
+     × offers date and time inputs instead of a free-text timestamp 14ms
+     × saves the picked date and time as the combined label 10ms
+     × saves a date alone without a stray separator 9ms
+     × names a single dropped album with the caption 15ms
+     × keeps the Untitled Album fallback for an empty or blank caption 8ms
+     × explains that the caption names a single dropped folder 15ms
+   ❯ publish after an auto-save (3)
+     × carries only the Upload-form edits made after the auto-save 30ms
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts (21 tests | 9 failed) 63ms
+   ❯ buildAlbumPatchBody (10)
+     × without a previous save, sends the title and every optional field 28ms
+     × sends only the fields that changed since the last save 2ms
+   ❯ buildAlbumPatchBody date label (native date and time inputs) (5)
+     × combines date and time like the Album Editor 1ms
+     × has no stray separator with only a date, only a time, or neither 1ms
+     × re-sends the label when only the time changed 2ms
+   ❯ resolveAlbumTitle (4)
+     × uses the caption for a single dropped folder 1ms
+     × trims the caption 1ms
+     × keeps each folder name when several folders are dropped 0ms
+     × falls back to the folder name, then Untitled Album 4ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 16 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > offers date and time inputs instead of a free-text timestamp
+AssertionError: expected null not to be null
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:218:70
+    216|   it('offers date and time inputs instead of a free-text timestamp', a…
+    217|     await render(vi.fn(async () => {}));
+    218|     expect(host.querySelector('input[type="date"]#upload-date')).not.t…
+       |                                                                      ^
+    219|     expect(host.querySelector('input[type="time"]#upload-time')).not.t…
+    220|     expect(host.querySelector('input[placeholder="October 2025"]')).to…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > saves the picked date and time as the combined label
+Error: no input #upload-date
+ ❯ setInputById src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:127:21
+    125| function setInputById(id: string, value: string) {
+    126|   const input = host.querySelector<HTMLInputElement>(`#${id}`);
+    127|   if (!input) throw new Error(`no input #${id}`);
+       |                     ^
+    128|   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prot…
+    129|   setter?.call(input, value);
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:226:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > saves a date alone without a stray separator
+Error: no input #upload-date
+ ❯ setInputById src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:127:21
+    125| function setInputById(id: string, value: string) {
+    126|   const input = host.querySelector<HTMLInputElement>(`#${id}`);
+    127|   if (!input) throw new Error(`no input #${id}`);
+       |                     ^
+    128|   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prot…
+    129|   setter?.call(input, value);
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:235:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > names a single dropped album with the caption
+Error: no input #upload-caption
+ ❯ setInputById src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:127:21
+    125| function setInputById(id: string, value: string) {
+    126|   const input = host.querySelector<HTMLInputElement>(`#${id}`);
+    127|   if (!input) throw new Error(`no input #${id}`);
+       |                     ^
+    128|   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prot…
+    129|   setter?.call(input, value);
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:243:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > keeps the Untitled Album fallback for an empty or blank caption
+Error: no input #upload-caption
+ ❯ setInputById src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:127:21
+    125| function setInputById(id: string, value: string) {
+    126|   const input = host.querySelector<HTMLInputElement>(`#${id}`);
+    127|   if (!input) throw new Error(`no input #${id}`);
+       |                     ^
+    128|   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prot…
+    129|   setter?.call(input, value);
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:255:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > form inputs: native date and time, and a caption > explains that the caption names a single dropped folder
+AssertionError: expected 'Drop an album folderRecursive read, i…' to contain 'several folders keep their folder nam…'
+
+Expected: "several folders keep their folder names"
+Received: "Drop an album folderRecursive read, images only. Videos are skipped with a notice.Timestamp (optional)Geotag / Location (optional)YouTube soundtrack URL (optional)InspectArtistSong Title"
+
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:263:20
+    261|   it('explains that the caption names a single dropped folder', async …
+    262|     await render(vi.fn(async () => {}));
+    263|     expect(text()).toContain('several folders keep their folder names'…
+       |                    ^
+    264|   });
+    265| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/16]⎯
+
+ FAIL  src/components/admin/__tests__/FolderDropzone.autosave.test.tsx > publish after an auto-save > carries only the Upload-form edits made after the auto-save
+Error: no input #upload-date
+ ❯ setInputById src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:127:21
+    125| function setInputById(id: string, value: string) {
+    126|   const input = host.querySelector<HTMLInputElement>(`#${id}`);
+    127|   if (!input) throw new Error(`no input #${id}`);
+       |                     ^
+    128|   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prot…
+    129|   setter?.call(input, value);
+ ❯ src/components/admin/__tests__/FolderDropzone.autosave.test.tsx:316:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > buildAlbumPatchBody > without a previous save, sends the title and every optional field
+AssertionError: expected { title: 'Trip', cameraName: '', …(6) } to deeply equal { title: 'Trip', cameraName: '', …(6) }
+
+- Expected
++ Received
+
+@@ -1,8 +1,8 @@
+  {
+    "cameraName": "",
+-   "dateLabel": "Oct 14, 2025",
++   "dateLabel": undefined,
+    "locationLabel": "Kyoto",
+    "soundtrackArtist": "Artist",
+    "soundtrackDurationSec": 205,
+    "soundtrackTitle": "Song",
+    "title": "Trip",
+
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:46:7
+     44|     expect(
+     45|       buildAlbumPatchBody('Trip', SETTINGS, { publish: false, since: n…
+     46|     ).toEqual({
+       |       ^
+     47|       title: 'Trip',
+     48|       cameraName: '',
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > buildAlbumPatchBody > sends only the fields that changed since the last save
+AssertionError: expected { status: 'published' } to deeply equal { status: 'published', …(1) }
+
+- Expected
++ Received
+
+  {
+-   "dateLabel": "Mar 2, 2026",
+    "status": "published",
+  }
+
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:80:7
+     78|         { publish: true, since: SETTINGS, titleSince: 'Trip' },
+     79|       ),
+     80|     ).toEqual({ status: 'published', dateLabel: 'Mar 2, 2026' });
+       |       ^
+     81|   });
+     82|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > buildAlbumPatchBody date label (native date and time inputs) > combines date and time like the Album Editor
+AssertionError: expected undefined to be 'Nov 28, 2026 · 8:30 PM' // Object.is equality
+
+- Expected:
+"Nov 28, 2026 · 8:30 PM"
+
++ Received:
+undefined
+
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:129:7
+    127|       buildAlbumPatchBody('Trip', { ...SETTINGS, dateIso: '2026-11-28'…
+    128|         .dateLabel,
+    129|     ).toBe('Nov 28, 2026 · 8:30 PM');
+       |       ^
+    130|   });
+    131|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > buildAlbumPatchBody date label (native date and time inputs) > has no stray separator with only a date, only a time, or neither
+AssertionError: expected undefined to be 'Nov 28, 2026' // Object.is equality
+
+- Expected:
+"Nov 28, 2026"
+
++ Received:
+undefined
+
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:133:110
+    131|
+    132|   it('has no stray separator with only a date, only a time, or neither…
+    133|     expect(buildAlbumPatchBody('Trip', { ...SETTINGS, dateIso: '2026-1…
+       |                                                                                                              ^
+    134|     expect(buildAlbumPatchBody('Trip', { ...SETTINGS, dateIso: '', tim…
+    135|     expect(buildAlbumPatchBody('Trip', { ...SETTINGS, dateIso: '', tim…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > buildAlbumPatchBody date label (native date and time inputs) > re-sends the label when only the time changed
+AssertionError: expected { status: 'published' } to deeply equal { status: 'published', …(1) }
+
+- Expected
++ Received
+
+  {
+-   "dateLabel": "Oct 14, 2025 · 8:30 PM",
+    "status": "published",
+  }
+
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:144:18
+    142|       { publish: true, since: SETTINGS, titleSince: 'Trip' },
+    143|     );
+    144|     expect(body).toEqual({ status: 'published', dateLabel: 'Oct 14, 20…
+       |                  ^
+    145|   });
+    146|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > resolveAlbumTitle > uses the caption for a single dropped folder
+TypeError: resolveAlbumTitle is not a function
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:161:12
+    159| describe('resolveAlbumTitle', () => {
+    160|   it('uses the caption for a single dropped folder', () => {
+    161|     expect(resolveAlbumTitle('Kyoto in autumn', 'IMG_2026', 1)).toBe('…
+       |            ^
+    162|   });
+    163|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > resolveAlbumTitle > trims the caption
+TypeError: resolveAlbumTitle is not a function
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:165:12
+    163|
+    164|   it('trims the caption', () => {
+    165|     expect(resolveAlbumTitle('  Kyoto  ', 'IMG_2026', 1)).toBe('Kyoto'…
+       |            ^
+    166|   });
+    167|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > resolveAlbumTitle > keeps each folder name when several folders are dropped
+TypeError: resolveAlbumTitle is not a function
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:169:12
+    167|
+    168|   it('keeps each folder name when several folders are dropped', () => {
+    169|     expect(resolveAlbumTitle('Kyoto', 'IMG_2026', 2)).toBe('IMG_2026');
+       |            ^
+    170|     expect(resolveAlbumTitle('Kyoto', 'IMG_2027', 5)).toBe('IMG_2027');
+    171|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/16]⎯
+
+ FAIL  src/components/admin/__tests__/folderDropzoneDraft.test.ts > resolveAlbumTitle > falls back to the folder name, then Untitled Album
+TypeError: resolveAlbumTitle is not a function
+ ❯ src/components/admin/__tests__/folderDropzoneDraft.test.ts:174:12
+    172|
+    173|   it('falls back to the folder name, then Untitled Album', () => {
+    174|     expect(resolveAlbumTitle('', 'IMG_2026', 1)).toBe('IMG_2026');
+       |            ^
+    175|     expect(resolveAlbumTitle('   ', 'IMG_2026', 1)).toBe('IMG_2026');
+    176|     expect(resolveAlbumTitle('', '', 1)).toBe('Untitled Album');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/16]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  16 failed | 22 passed (38)
+   Start at  12:14:23
+   Duration  2.55s (environment 42%, tests 26%, import 18%, transform 14%, worker 1%)
+
+    Isolate  2 workers spawned · ~590ms startup each (spawn + environment, per file)
+             at least ~590ms faster with isolate: false — reuses workers across files instead of one per file
+
