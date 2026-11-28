@@ -37,10 +37,17 @@ The reasoning is in proposal.md and architecture.md.
 
 > "can you also add an caption (i.e. title) input as well in the initial upload page as well?"
 
+**Maintainer, 2026-11-28, second scope extension (verbatim):**
+
+> "those input fields are working but they only apply to an album after you filled those fields out versus applying to an album while it's being uploaded or after it's being uploaded I wanted to that those fields as you're uploading a file an album or it's like you've already uploaded it I want those fields to be attached to those album instead of requiring you to upload another album if you're filling those fields out"
+
+Read as: the form's values should land on the album being uploaded or already uploaded, live, instead of only on the next album dropped. See architecture.md D8.
+
 ### Raised but not acted on
 
 - **An explicit "Save draft" button.** The maintainer specified no new button.
 - **Server-side auto-save,** for example the upload route persisting metadata. The upload route never sees the optional settings form, so this stays a client concern and needs no API change.
+- **Attaching form edits to every unpublished card.** An edit for the album in progress would silently rewrite older drafts. Only the latest drop is attached (architecture D8).
 - **A caption per album for multi-folder drops.** The Upload form is one form shared by every album in a drop. Per-album captions would need a per-card editor, which is a bigger change. The caption applies to a single-folder drop only; several folders keep their folder names.
 - **Migrating legacy free-text dates** (`October 2025`) into the new inputs. Nothing stored changes: the Album Editor already leaves such labels alone until the curator edits the date.
 - **Snapshotting settings when the draft is created.** Considered, then replaced by a snapshot at auto-save time. Creation time would drop metadata the curator enters while files upload, which is the common flow (YouTube inspection takes a few seconds).

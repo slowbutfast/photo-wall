@@ -107,15 +107,31 @@ Auto-save and publish errors both use the existing `publishError` field, since t
 - The labels sent for an empty date and time are `''`, as before. The route turns that into `null`.
 - **Alternative rejected:** keeping a free-text label and parsing it. The editor's own rule is that legacy text is never guessed at (`parseCombinedDateLabel`).
 
-### D7. The caption is read at creation, for single-folder drops
+### D7. The caption names a single-folder drop
 - `resolveAlbumTitle(caption, folder, groupCount)` is pure and exported: a trimmed non-empty caption wins when `groupCount === 1`; otherwise the folder name; otherwise `Untitled Album`.
-- `beginUpload` calls it once per group, from `settingsRef.current.caption`, before `createAlbum`. The title then flows through `Draft.title` to the card and every PATCH, so nothing else changes.
-- **Why creation time:** the album row and the card header are created before any file uploads, and the title is already sent on every PATCH from `Draft.title`. Re-reading the caption later would rename a draft behind the curator's back.
+- `beginUpload` calls it once per group, from `settingsRef.current.caption`, before `createAlbum`. The title then flows through `Draft.title` to the card and every PATCH.
+- `Draft` records `folder` and `single` (the group was dropped alone) so the title can be recomputed later (D8).
 - **Why single-folder only:** the form is shared by every album in a drop (research.md, Raised but not acted on).
+
+### D8. The form stays attached to the latest drop
+- **Current albums.** `Draft` gains `dropId`. `beginUpload` takes the next value of a ref counter, so the latest drop is the highest `dropId`. A draft is **current** when it is in the latest drop and neither `published` nor `discarding`.
+- **Before the auto-save.** An effect on `settings` updates `Draft.title` locally for current, unsaved, single-folder drafts (the card header follows the caption). The auto-save then sends the values in the form when it runs, title included (`saveDraftMetadata` recomputes the title from the live form).
+- **After the auto-save.** The same effect starts a `500ms` debounce (cleared and restarted on every change, cleared on unmount). When it fires it runs `syncDraftEdits(albumId)` for each current, saved draft.
+- **`syncDraftEdits(albumId)`.** Up to 5 passes:
+  1. Re-read the draft from `draftsRef`; stop if it isn't current, is saving, or was never saved.
+  2. Build `buildAlbumPatchBody(liveTitle, snapshot, { publish: false, since: savedSettings, titleSince: draft.title })`. An empty object means nothing changed: stop.
+  3. Set `saving`, send, then store `savedSettings = snapshot` and `title = liveTitle`.
+  4. Loop: an edit made during the request produces a non-empty diff on the next pass.
+  A failure clears `saving`, shows the error on the card and stops. `notifyWallChanged()` runs once after the effect-driven sync if anything was sent.
+- **End of the upload run.** After `saveDraftMetadata`, call `syncDraftEdits` once so edits made during the first save are sent, then the existing single `notifyWallChanged()`.
+- **Publish.** `publishDraft` computes the title and settings from the live form, as it already does for settings, so a pending debounce can't be lost (the diff against `savedSettings` carries it).
+- **`liveTitle(draft, settings)`** is `resolveAlbumTitle(settings.caption, draft.folder, 1)` for a current `single` draft, and `draft.title` otherwise.
+- **Alternatives rejected:** applying edits to every unpublished card (a caption for album B would rename an older, forgotten draft A), and a per-card form (a bigger redesign).
 
 ## Risks / Trade-offs
 
 - **[The Upload form is shared by every card in a multi-folder drop]** → Each card snapshots the form at its own auto-save. Publish diffs against that card's snapshot. The form remains one shared form, which is today's UX and out of scope.
+- **[Form edits reach an album the curator thought was finished]** → Only the latest drop's unpublished albums are attached, and Publish or Discard detaches an album. The hint under the Caption field says what it names.
 - **[A refresh storm on a multi-folder drop]** → It's one Studio refresh per card per run. Both endpoints are cheap and uncached for admin. Acceptable.
 - **[The curator closes the tab mid-auto-save]** → The album is still a valid draft server-side, with its photos; only the metadata is lost. Same as today.
 - **[Diff semantics surprise: a field cleared in the Upload form after the auto-save]** → An empty string differs from the saved value, so it's sent. The route's `nullableString` maps it as before.

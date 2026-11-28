@@ -17,6 +17,13 @@ import { useWallStore } from '@/store/useWallStore';
 
 import FolderDropzone from '../FolderDropzone';
 
+const dropState = vi.hoisted(() => ({ groups: [] as unknown[] }));
+
+vi.mock('../folderReader', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../folderReader')>();
+  return { ...original, readDroppedFolders: vi.fn(async () => dropState.groups) };
+});
+
 vi.mock('../captureTime', () => ({
   orderByCaptureTime: async (files: File[]) => files,
   readCaptureBytes: vi.fn(),
@@ -54,6 +61,9 @@ let failingFiles: Set<string>;
 let patchGate: Promise<void> | null;
 /** Status the PATCH answers with once the gate opens. */
 let patchStatus: number;
+/** When set, photo uploads finish only after this promise resolves. */
+let holdUploads: Promise<void> | null;
+let albumSeq: number;
 
 class FakeXhr {
   status = 0;
@@ -71,7 +81,9 @@ class FakeXhr {
   send(form: FormData) {
     const name = (form.get('file') as File).name;
     this.status = failingFiles.has(name) ? 400 : 200;
-    queueMicrotask(() => this.onload?.());
+    const finish = () => queueMicrotask(() => this.onload?.());
+    if (holdUploads) void holdUploads.then(finish);
+    else finish();
   }
 }
 
@@ -82,7 +94,8 @@ function installFetch() {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     requests.push({ method, url, body });
     if (method === 'POST' && url.endsWith('/api/admin/albums')) {
-      return new Response(JSON.stringify({ id: 'album-1' }), { status: 201 });
+      albumSeq += 1;
+      return new Response(JSON.stringify({ id: `album-${albumSeq}` }), { status: 201 });
     }
     if (method === 'PATCH') {
       if (patchGate) await patchGate;
@@ -107,7 +120,7 @@ async function tick(times = 6) {
 }
 
 async function waitFor(condition: () => boolean, label: string) {
-  for (let i = 0; i < 80; i += 1) {
+  for (let i = 0; i < 240; i += 1) {
     if (condition()) return;
     await tick(1);
   }
@@ -140,6 +153,28 @@ async function drop(names: string[]) {
   });
 }
 
+async function dropFolders(folders: string[][]) {
+  dropState.groups = folders.map((names, index) => ({
+    folder: `folder-${index + 1}`,
+    files: names.map((name) => new File(['x'], name, { type: 'image/jpeg' })),
+    skipped: [],
+  }));
+  const zone = host.querySelector('.folder-dropzone');
+  if (!zone) throw new Error('no dropzone');
+  const event = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: { items: [] } });
+  await act(async () => {
+    zone.dispatchEvent(event);
+  });
+}
+
+const headers = () =>
+  Array.from(host.querySelectorAll('.admin-draft-header strong')).map((node) => node.textContent);
+const statuses = () =>
+  Array.from(host.querySelectorAll('.admin-draft-status')).map((node) => node.textContent);
+const posts = () =>
+  requests.filter((request) => request.method === 'POST' && request.url.endsWith('/api/admin/albums'));
+
 async function click(label: string) {
   const button = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === label);
   if (!button) throw new Error(`no button ${label}; have ${buttons().join(', ')}`);
@@ -159,6 +194,9 @@ beforeEach(() => {
   failingFiles = new Set();
   patchGate = null;
   patchStatus = 200;
+  holdUploads = null;
+  albumSeq = 0;
+  dropState.groups = [];
   installFetch();
   vi.stubGlobal('XMLHttpRequest', FakeXhr);
   host = document.createElement('div');
@@ -261,6 +299,164 @@ describe('form inputs: native date and time, and a caption', () => {
   it('explains that the caption names a single dropped folder', async () => {
     await render(vi.fn(async () => {}));
     expect(text()).toContain('several folders keep their folder names');
+  });
+});
+
+describe('the form stays attached to the album being uploaded', () => {
+  it('applies fields filled while the files are still uploading', async () => {
+    let release!: () => void;
+    holdUploads = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => host.querySelector('.admin-draft') !== null, 'card');
+    setInputById('upload-caption', 'Kyoto');
+    setInputById('upload-date', '2026-11-28');
+    await waitFor(() => headers()[0] === 'Kyoto', 'card title follows the caption');
+    expect(patches()).toHaveLength(0);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    expect(posts()).toHaveLength(1);
+    expect(patches()).toHaveLength(1);
+    expect(patches()[0].body?.title).toBe('Kyoto');
+    expect(patches()[0].body?.dateLabel).toBe('Nov 28, 2026');
+  });
+
+  it('saves a field changed after the upload to the same album, with no new album', async () => {
+    const onWallChanged = vi.fn(async () => {});
+    await render(onWallChanged);
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    const refreshesBefore = onWallChanged.mock.calls.length;
+
+    setInputById('upload-time', '09:15');
+    await waitFor(() => patches().length === 2, 'second PATCH');
+    expect(patches()[1].url).toBe(patches()[0].url);
+    expect(patches()[1].body).toEqual({ dateLabel: '9:15 AM' });
+    expect(posts()).toHaveLength(1);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft again');
+    expect(onWallChanged.mock.calls.length).toBeGreaterThan(refreshesBefore);
+  });
+
+  it('renames a saved single-folder draft when the caption changes', async () => {
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    expect(headers()).toEqual(['Untitled Album']);
+
+    setInputById('upload-caption', 'Kyoto');
+    await waitFor(() => patches().length === 2, 'rename PATCH');
+    expect(patches()[1].body).toEqual({ title: 'Kyoto' });
+    await waitFor(() => headers()[0] === 'Kyoto', 'header renamed');
+  });
+
+  it('sends one request for several quick edits', async () => {
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+
+    setInput('Shibuya, Tokyo', 'K');
+    setInput('Shibuya, Tokyo', 'Ky');
+    setInput('Shibuya, Tokyo', 'Kyo');
+    await waitFor(() => patches().length === 2, 'debounced PATCH');
+    await tick(120);
+    expect(patches()).toHaveLength(2);
+    expect(patches()[1].body).toEqual({ locationLabel: 'Kyo' });
+  });
+
+  it('sends nothing when an edit formats to the value already saved', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-date', '2026-11-28');
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    setInputById('upload-date', '2026-11-28');
+    await tick(120);
+    expect(patches()).toHaveLength(1);
+  });
+
+  it('does not lose an edit made while the auto-save is in flight', async () => {
+    let open!: () => void;
+    patchGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saving…'), 'Saving…');
+
+    setInput('Shibuya, Tokyo', 'Osaka');
+    await act(async () => {
+      open();
+    });
+    await waitFor(() => patches().length === 2, 'follow-up PATCH');
+    expect(patches()[1].body).toEqual({ locationLabel: 'Osaka' });
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+  });
+
+  it('leaves a published album alone', async () => {
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+    await click('Publish album');
+    await waitFor(() => text().includes('Published'), 'Published');
+    const before = patches().length;
+
+    setInput('Shibuya, Tokyo', 'Osaka');
+    await tick(120);
+    expect(patches()).toHaveLength(before);
+  });
+
+  it('attaches edits only to the albums of the latest drop', async () => {
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => statuses().filter((label) => label === 'Saved as draft').length === 1, 'first saved');
+    await drop(['b.jpg']);
+    await waitFor(() => statuses().filter((label) => label === 'Saved as draft').length === 2, 'second saved');
+    const before = patches().length;
+
+    setInput('Shibuya, Tokyo', 'Osaka');
+    await waitFor(() => patches().length === before + 1, 'PATCH for the latest drop');
+    await tick(120);
+    expect(patches()).toHaveLength(before + 1);
+    expect(patches()[before].url).toContain('album-2');
+  });
+
+  it('shares fields across a multi-folder drop but not the caption', async () => {
+    await render(vi.fn(async () => {}));
+    setInputById('upload-caption', 'Ignored');
+    await dropFolders([['a.jpg'], ['b.jpg']]);
+    await waitFor(() => statuses().filter((label) => label === 'Saved as draft').length === 2, 'both saved');
+    expect(headers()).toEqual(['folder-1', 'folder-2']);
+    const before = patches().length;
+
+    setInputById('upload-caption', 'Still ignored');
+    await tick(120);
+    expect(patches()).toHaveLength(before);
+    expect(headers()).toEqual(['folder-1', 'folder-2']);
+
+    setInput('Shibuya, Tokyo', 'Osaka');
+    await waitFor(() => patches().length === before + 2, 'both albums patched');
+    const sent = patches().slice(before);
+    expect(sent.map((request) => request.body)).toEqual([
+      { locationLabel: 'Osaka' },
+      { locationLabel: 'Osaka' },
+    ]);
+    expect(new Set(sent.map((request) => request.url)).size).toBe(2);
+  });
+
+  it('carries a pending edit with Publish', async () => {
+    await render(vi.fn(async () => {}));
+    await drop(['a.jpg']);
+    await waitFor(() => text().includes('Saved as draft'), 'Saved as draft');
+
+    setInput('Shibuya, Tokyo', 'Nara');
+    await click('Publish album');
+    await waitFor(() => text().includes('Published'), 'Published');
+    const publish = patches().find((request) => request.body?.status === 'published');
+    expect(publish?.body).toEqual({ status: 'published', locationLabel: 'Nara' });
   });
 });
 

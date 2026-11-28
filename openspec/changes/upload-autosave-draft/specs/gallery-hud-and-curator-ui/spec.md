@@ -77,7 +77,7 @@ The Upload tab's metadata form SHALL offer:
 
 **Date and time.** The two inputs SHALL be persisted as the single combined label the Album Editor writes, `formatCombinedDateLabel(dateIso, time24)`: `Nov 28, 2026 · 8:30 PM`, with no stray separator when only one half is set, and an empty label when neither is. The auto-save and Publish SHALL compare and send that formatted label.
 
-**Caption.** When one folder is dropped, a non-empty trimmed caption SHALL be the album title, used for `POST /api/admin/albums`, the card header and every later `PATCH`. When several folders are dropped, every album SHALL keep its folder name. An empty caption falls back to the folder name, then to `Untitled Album`. The caption is read when the album is created, so editing it afterwards doesn't rename an existing draft. The form SHALL show a hint saying that the caption names a single dropped folder.
+**Caption.** When one folder is dropped, a non-empty trimmed caption SHALL be the album title, used for `POST /api/admin/albums`, the card header and every later `PATCH`. When several folders are dropped, every album SHALL keep its folder name. An empty caption falls back to the folder name, then to `Untitled Album`. The caption keeps naming the album while it is an unpublished draft of the latest drop, as set out in "Upload form edits apply to the album being uploaded or already uploaded". The form SHALL show a hint saying that the caption names a single dropped folder.
 
 #### Scenario: Date and time are native inputs
 - **WHEN** a curator opens the Upload tab
@@ -102,3 +102,50 @@ The Upload tab's metadata form SHALL offer:
 #### Scenario: Empty caption keeps today's behaviour
 - **WHEN** the caption is empty or whitespace
 - **THEN** the album title SHALL be the folder name, or `Untitled Album` when there is none
+
+### Requirement: Upload form edits apply to the album being uploaded or already uploaded
+The Upload form SHALL stay attached to the albums of the **latest drop** that are neither published nor being discarded (the **current albums**). Filling or changing a field SHALL apply to those albums without dropping another folder.
+
+**While files are uploading.** The card title SHALL follow the caption immediately. The values in the form when the upload completes SHALL be what the auto-save sends.
+
+**After the auto-save.** A change to any form field SHALL, after `500ms` without a further change, send one `PATCH` per current album that carries only the fields whose value differs from that album's saved settings (and the title when it differs), with no `status`. While it is in flight the card SHALL read `Saving…`, and afterwards `Saved as draft`. After it, `onWallChanged` SHALL be called. A change that formats to the same saved value SHALL send nothing. No album SHALL be created.
+
+**Edits during a save.** A change made while a save for that album is in flight SHALL be sent by a following `PATCH`, never lost.
+
+**Scope.**
+- **Caption:** it SHALL rename only a current album that was dropped alone. Albums of a multi-folder drop keep their folder names.
+- **Other fields:** they SHALL apply to every current album.
+- **Not current:** published albums, discarded cards and albums of an earlier drop SHALL NOT be changed by form edits.
+- **Publish:** it SHALL carry any change that is still waiting for the `500ms` delay, so a quick edit followed by Publish loses nothing.
+
+#### Scenario: Fields filled while the upload runs are saved with the album
+- **WHEN** the curator drops a folder, and while its files are still uploading types a caption and picks a date
+- **THEN** the card title SHALL change to the caption at once, and the auto-save PATCH SHALL carry that title and the formatted date, with one album created in total
+
+#### Scenario: A field changed after the upload is saved to the same album
+- **WHEN** after `Saved as draft` the curator picks a time
+- **THEN** after about `500ms` one `PATCH` to the same album SHALL be sent carrying only `dateLabel`, with no `status` and no new album, the card SHALL pass through `Saving…` back to `Saved as draft`, and `onWallChanged` SHALL be called
+
+#### Scenario: A caption change renames a saved single-folder draft
+- **WHEN** after the auto-save the curator types a caption into the form
+- **THEN** a PATCH carrying only `title` SHALL be sent and the card header SHALL show the caption
+
+#### Scenario: Typing quickly sends one request
+- **WHEN** the curator changes the Location field three times within `500ms`
+- **THEN** exactly one PATCH SHALL be sent, carrying the last value
+
+#### Scenario: An edit during a save is not lost
+- **WHEN** the curator edits the Location while the auto-save PATCH is still in flight
+- **THEN** a second PATCH carrying the new Location SHALL follow once the first settles
+
+#### Scenario: Published, discarded and earlier albums are left alone
+- **WHEN** an album has been published, or a later folder has been dropped, and the curator edits the form
+- **THEN** no PATCH SHALL be sent for the published album, and edits SHALL reach only the albums of the latest drop
+
+#### Scenario: A multi-folder drop shares fields but not the caption
+- **WHEN** two folders are dropped together and then the curator changes the caption and the Location
+- **THEN** both albums SHALL receive the Location, and neither SHALL be renamed by the caption
+
+#### Scenario: Publish carries a pending edit
+- **WHEN** the curator changes the Location and clicks Publish album within `500ms`
+- **THEN** the publish PATCH SHALL contain `status: 'published'` and the new Location

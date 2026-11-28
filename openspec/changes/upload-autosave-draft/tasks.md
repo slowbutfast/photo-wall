@@ -64,3 +64,12 @@ Added 2026-11-28 at the maintainer's request, on the same PR. Verification is re
 - [x] 4.4 Implement D7: `resolveAlbumTitle`, the Caption input and its hint, wired into `beginUpload`.
 - [x] 4.5 Run the admin tests, `tsc` and `eslint` until green. Commit with explicit paths: `feat(studio): native date and time inputs and a caption on the upload form`.
 - [x] 4.6 Re-run the full gates, and re-run `parity/studio-autosave.mjs` extended for the new inputs (date and time picked, caption set), on local dev only. Save to `logs/4.6-*.log`. Update verification.md (matrix rows for the six new scenarios, the edited assertions, the new log list).
+
+## 5. Scope extension: the form stays attached to the album being uploaded
+
+Added 2026-11-28 at the maintainer's request (research.md, second scope extension; architecture D8).
+
+- [x] 5.1 Update the tests first and confirm they fail: `FolderDropzone.autosave.test.tsx` (edits while uploading, after saving, caption rename, debounce, edit during a save, published and earlier drops left alone, multi-folder drop, Publish with a pending edit). Save to `logs/5.1-tdd-red.log`. The earlier "caption is read at creation" assertion, if any, is updated and justified.
+- [x] 5.2 Implement D8: `Draft` gains `folder`, `single` and `dropId`; the `settings` effect with the 500 ms debounce; `syncDraftEdits`; the live title in `saveDraftMetadata` and `publishDraft`.
+- [x] 5.3 Run the admin tests, `tsc` and `eslint` until green. Commit with explicit paths: `feat(studio): keep the upload form attached to the album being uploaded`.
+- [ ] 5.4 Re-run the full gates and the live Studio script extended for edits while and after uploading (local dev only). Update verification.md (matrix rows for the eight new scenarios, edited assertions, logs). Re-sync the delta spec.

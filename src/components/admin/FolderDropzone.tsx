@@ -18,6 +18,10 @@
  * already a draft, so a late save can never demote a published one), and the
  * Studio preview and Exhibitions list refresh through `onWallChanged`. Publish
  * then sends only what changed since that save, so Exhibitions edits survive.
+ *
+ * The form stays attached to the albums of the latest drop that are not yet
+ * published: edits made while files upload are included in the auto-save, and
+ * edits made afterwards are PATCHed to the same draft after a short debounce.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
@@ -71,10 +75,16 @@ interface Draft {
   savedSettings: OptionalSettings | null;
   /** Discard started: late auto-save results for this card are ignored. */
   discarding: boolean;
+  /** Folder name the album was created from (its title fallback). */
+  folder: string;
+  /** The album was the only folder in its drop, so the caption may name it. */
+  single: boolean;
+  /** Which drop created it; only the latest drop follows the form. */
+  dropId: number;
 }
 
 export interface OptionalSettings {
-  /** Names the album when one folder is dropped; read at creation, never PATCHed. */
+  /** Names the album when one folder is dropped. Sent as the title, never as its own field. */
   caption: string;
   cameraName: string;
   /** Native date input value (`YYYY-MM-DD`), or ''. */
@@ -103,6 +113,9 @@ const EMPTY_SETTINGS: OptionalSettings = {
 };
 
 const MAX_ATTEMPTS = 2;
+
+/** How long the form must stay still before an edit is saved to the draft. */
+export const LIVE_SYNC_MS = 500;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Upload failed';
@@ -308,6 +321,11 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
   const settingsRef = useRef<OptionalSettings>(EMPTY_SETTINGS);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllersRef = useRef(new Map<string, AbortController>());
+  const dropCounterRef = useRef(0);
+  const liveEditsRef = useRef<{ titles: () => void; sync: () => Promise<void> }>({
+    titles: () => {},
+    sync: async () => {},
+  });
   const durationHostRef = useRef<HTMLDivElement>(null);
   const durationPlayerRef = useRef<{ destroy: () => void } | null>(null);
   const refreshWall = useWallStore((state) => state.refreshWall);
@@ -332,6 +350,26 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
 
   useEffect(() => {
     settingsRef.current = settings;
+  }, [settings]);
+
+  // Keep the latest handlers reachable from the timers below without making the
+  // settings effect depend on closures that change every render.
+  useEffect(() => {
+    liveEditsRef.current = { titles: applyLiveTitles, sync: runLiveSync };
+  });
+
+  // The form follows the current albums: the card title right away while files
+  // upload, and a debounced PATCH once an album has been saved. Both run from
+  // timer callbacks, never as state updates in the effect body.
+  useEffect(() => {
+    const titles = window.setTimeout(() => liveEditsRef.current.titles(), 0);
+    const sync = window.setTimeout(() => {
+      void liveEditsRef.current.sync();
+    }, LIVE_SYNC_MS);
+    return () => {
+      window.clearTimeout(titles);
+      window.clearTimeout(sync);
+    };
   }, [settings]);
 
   useEffect(() => {
@@ -462,8 +500,77 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
       finished.files.every((file) => file.state === 'done')
     ) {
       await saveDraftMetadata(albumId);
+      // Anything typed while that first save was in flight goes out next.
+      await syncDraftEdits(albumId);
     }
     await notifyWallChanged();
+  };
+
+  /** In the latest drop and neither published nor being discarded. */
+  const isCurrent = (draft: Draft) =>
+    !draft.published && !draft.discarding && draft.dropId === dropCounterRef.current;
+
+  /** The title the form implies: the caption for a current album dropped alone. */
+  const liveTitle = (draft: Draft, snapshot: OptionalSettings) =>
+    isCurrent(draft) && draft.single
+      ? resolveAlbumTitle(snapshot.caption, draft.folder, 1)
+      : draft.title;
+
+  const applyLiveTitles = () => {
+    for (const draft of draftsRef.current) {
+      if (!isCurrent(draft) || !draft.single || draft.savedSettings !== null) continue;
+      const title = liveTitle(draft, settingsRef.current);
+      if (title !== draft.title) updateDraft(draft.albumId, (card) => ({ ...card, title }));
+    }
+  };
+
+  /**
+   * Save form edits to an already-saved current album. Loops while edits keep
+   * arriving during the request, so a change made mid-save is never lost.
+   * Resolves true when at least one PATCH went out.
+   */
+  const syncDraftEdits = async (albumId: string): Promise<boolean> => {
+    let sent = false;
+    for (let pass = 0; pass < 5; pass += 1) {
+      const draft = draftsRef.current.find((candidate) => candidate.albumId === albumId);
+      if (!draft || !isCurrent(draft) || draft.saving || draft.savedSettings === null) break;
+
+      const snapshot: OptionalSettings = { ...settingsRef.current };
+      const title = liveTitle(draft, snapshot);
+      const body = buildAlbumPatchBody(title, snapshot, {
+        publish: false,
+        since: draft.savedSettings,
+        titleSince: draft.title,
+      });
+      if (Object.keys(body).length === 0) break;
+
+      updateDraft(albumId, (card) => ({ ...card, saving: true, publishError: null }));
+      try {
+        await patchAlbum(albumId, body, 'Draft save');
+      } catch (error) {
+        const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
+        if (current && !current.discarding) {
+          updateDraft(albumId, (card) => ({ ...card, saving: false, publishError: errorMessage(error) }));
+        }
+        break;
+      }
+      const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
+      if (!current || current.discarding) break;
+      updateDraft(albumId, (card) => ({ ...card, saving: false, savedSettings: snapshot, title }));
+      sent = true;
+    }
+    return sent;
+  };
+
+  const runLiveSync = async () => {
+    const ids = draftsRef.current
+      .filter((draft) => isCurrent(draft) && draft.savedSettings !== null)
+      .map((draft) => draft.albumId);
+    let anySent = false;
+    for (const id of ids) {
+      if (await syncDraftEdits(id)) anySent = true;
+    }
+    if (anySent) await notifyWallChanged();
   };
 
   const saveDraftMetadata = async (albumId: string) => {
@@ -471,18 +578,19 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
     if (!draft || draft.published || draft.discarding || draft.saving) return;
 
     const snapshot: OptionalSettings = { ...settingsRef.current };
+    const title = liveTitle(draft, snapshot);
     updateDraft(albumId, (current) => ({ ...current, saving: true, publishError: null }));
     try {
       await patchAlbum(
         albumId,
-        buildAlbumPatchBody(draft.title, snapshot, { publish: false, since: null, titleSince: null }),
+        buildAlbumPatchBody(title, snapshot, { publish: false, since: null, titleSince: null }),
         'Draft save',
       );
       // A Discard that landed meanwhile owns this card now.
       const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
       if (!current || current.discarding) return;
-      updateDraft(albumId, (card) => ({ ...card, saving: false, savedSettings: snapshot }));
-      setNotice(`Saved ${draft.title} as draft`);
+      updateDraft(albumId, (card) => ({ ...card, saving: false, savedSettings: snapshot, title }));
+      setNotice(`Saved ${title} as draft`);
     } catch (error) {
       const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
       if (!current || current.discarding) return;
@@ -502,11 +610,12 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
     const allDone = draft.files.every((file) => file.state === 'done');
     if (!allDone) return;
 
+    const title = liveTitle(draft, settingsRef.current);
     updateDraft(albumId, (current) => ({ ...current, saving: true, publishError: null }));
     try {
       await patchAlbum(
         albumId,
-        buildAlbumPatchBody(draft.title, settingsRef.current, {
+        buildAlbumPatchBody(title, settingsRef.current, {
           publish: true,
           since: draft.savedSettings,
           titleSince: draft.savedSettings ? draft.title : null,
@@ -515,8 +624,14 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
       );
       const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
       if (!current || current.discarding) return;
-      updateDraft(albumId, (card) => ({ ...card, saving: false, published: true, publishError: null }));
-      setNotice(`Published ${draft.title}`);
+      updateDraft(albumId, (card) => ({
+        ...card,
+        saving: false,
+        published: true,
+        publishError: null,
+        title,
+      }));
+      setNotice(`Published ${title}`);
       await notifyWallChanged();
     } catch (error) {
       const current = draftsRef.current.find((candidate) => candidate.albumId === albumId);
@@ -556,6 +671,9 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
     setBusy(true);
     setNotice(null);
 
+    // Taken when the first album of this drop exists, so a drop that creates
+    // nothing doesn't detach the albums that are still current.
+    let dropId = 0;
     try {
       for (const group of groups) {
         // Order the original files before the cap, so an oversized folder keeps
@@ -578,6 +696,10 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
           continue;
         }
 
+        if (dropId === 0) {
+          dropCounterRef.current += 1;
+          dropId = dropCounterRef.current;
+        }
         const draft: Draft = {
           albumId,
           title,
@@ -597,6 +719,9 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
           saving: false,
           savedSettings: null,
           discarding: false,
+          folder: group.folder,
+          single: groups.length === 1,
+          dropId,
         };
         commitDrafts([...draftsRef.current, draft]);
 
