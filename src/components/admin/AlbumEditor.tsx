@@ -46,16 +46,27 @@ import {
 import { v7 as uuidv7 } from 'uuid';
 
 import { withBase } from '@/lib/basePath';
-import { buildLodUrl } from '@/lib/cdn/lodUrl';
+import { buildLodUrl, resolvePosterStoragePath } from '@/lib/cdn/lodUrl';
 import { MAX_PHOTOS_PER_ALBUM } from '@/lib/layout/islandLayout';
-import type { WallSoundtrack } from '@/lib/layout/types';
+import type {
+  MediaType,
+  VideoProvider,
+  VideoStatus,
+  WallSoundtrack,
+} from '@/lib/layout/types';
 import { loadYouTubeIframeApi, type YouTubePlayer } from '@/lib/youtube/iframeApi';
 
+import { isSupportedVideoFileName } from './folderReader';
 import {
   formatUploadHttpError,
   prepareUploadFile,
   type PreparedUpload,
 } from './imageCompressor';
+import {
+  pollVideoUntilReady,
+  prepareVideoFile,
+  uploadPreparedVideo,
+} from './videoPreparer';
 import {
   isOrderDirty,
   mergeStaleOrder,
@@ -91,6 +102,12 @@ export interface AlbumEditorPhoto {
   sortOrder: number;
   title: string | null;
   caption: string | null;
+  mediaType?: MediaType;
+  posterPath?: string | null;
+  videoProvider?: VideoProvider | null;
+  videoStatus?: VideoStatus;
+  videoResolutions?: readonly number[];
+  durationSec?: number | null;
 }
 
 export interface AlbumEditorDraft {
@@ -377,12 +394,76 @@ export default function AlbumEditor({
     setError(null);
   };
 
+  // Poll any Bunny Stream video currently processing so the badge & live preview update automatically.
+  const processingVideoIds = useMemo(
+    () =>
+      photos
+        .filter((p) => p.mediaType === 'video' && p.videoStatus === 'processing')
+        .map((p) => p.id)
+        .join(','),
+    [photos],
+  );
+  useEffect(() => {
+    if (!processingVideoIds) return undefined;
+    const controller = new AbortController();
+    const ids = processingVideoIds.split(',').filter(Boolean);
+    for (const id of ids) {
+      void pollVideoUntilReady(id, {
+        signal: controller.signal,
+        onUpdate: (updated) => {
+          if (updated.videoStatus === 'ready' || updated.videoStatus === 'failed') {
+            setPhotos((current) =>
+              current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
+            );
+            void onSaved();
+          }
+        },
+      });
+    }
+    return () => controller.abort();
+  }, [processingVideoIds, onSaved]);
+
   const addPrint = async (file: File) => {
     if (atPhotoCap || adding) return;
     setAdding(true);
     setError(null);
     setNotice(null);
     try {
+      const isVideo =
+        isSupportedVideoFileName(file.name) ||
+        file.type === 'video/mp4' ||
+        file.type === 'video/quicktime' ||
+        file.type === 'video/webm';
+
+      if (isVideo) {
+        let preparedVideo;
+        try {
+          preparedVideo = await prepareVideoFile(file);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : 'Could not prepare that video.');
+          return;
+        }
+        const photoId = uuidv7();
+        const controller = new AbortController();
+        const result = await uploadPreparedVideo({
+          albumId: album.id,
+          photoId,
+          file,
+          prepared: preparedVideo,
+          onProgress: () => {},
+          signal: controller.signal,
+        });
+        setPhotos((current) => [...current, result.photo]);
+        setSavedPhotoIds((current) => [...current, result.photo.id]);
+        setNotice(
+          result.needsEncodingPoll
+            ? `Added video #${photos.length + 1}. Encoding in background…`
+            : `Added video #${photos.length + 1}. Remember to save the wall order if it moved.`,
+        );
+        await onSaved();
+        return;
+      }
+
       let prepared: PreparedUpload;
       try {
         prepared = await prepareUploadFile(file);
@@ -673,7 +754,7 @@ export default function AlbumEditor({
   };
 
   const thumbnailUrl = (photo: AlbumEditorPhoto) =>
-    buildLodUrl(cdnBase, photo.storagePath, THUMBNAIL_LOD, photo.aspectRatio);
+    buildLodUrl(cdnBase, resolvePosterStoragePath(photo), THUMBNAIL_LOD, photo.aspectRatio);
 
   return (
     <div className="album-editor">
@@ -763,7 +844,7 @@ export default function AlbumEditor({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
               className="sr-only"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -1084,6 +1165,23 @@ function SortablePhoto({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={thumbnailUrl} alt={`Print ${index + 1}`} loading="lazy" decoding="async" draggable={false} />
         <span className="album-editor-photo-index">#{index + 1}</span>
+        {photo.mediaType === 'video' ? (
+          <span
+            className={`album-editor-video-badge${
+              photo.videoStatus === 'processing'
+                ? ' is-processing'
+                : photo.videoStatus === 'failed'
+                  ? ' is-failed'
+                  : ''
+            }`}
+          >
+            {photo.videoStatus === 'processing'
+              ? 'ENCODING…'
+              : photo.videoStatus === 'failed'
+                ? 'FAILED'
+                : 'VIDEO'}
+          </span>
+        ) : null}
         <button
           type="button"
           className="album-editor-photo-delete"

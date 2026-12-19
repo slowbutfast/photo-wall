@@ -26,6 +26,11 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 import { createOverlaySyncScheduler } from './printSharpOverlaySync';
 import type { GyroSubscribe } from './useGyroTilt';
+import {
+  consumePlaybackTime,
+  getVideoPlaybackRegistry,
+  savePlaybackTime,
+} from './videoPlaybackRegistry';
 
 /** `.photo-frame` runs `transform 0.24s` and `padding 0.25s`; hold 50 ms past. */
 const SETTLE_TAIL_MS = 300;
@@ -38,6 +43,10 @@ interface PrintSharpOverlayProps {
   photoId: string | null;
   /** Full-resolution URL of the focused print, known the moment focus starts. */
   src: string | null;
+  /** Media kind of the focused print (`'image'` by default). */
+  mediaType?: 'image' | 'video';
+  /** HD progressive video URL when inspecting a ready living video print. */
+  videoSrc?: string | null;
   /** Camera-motion wake hook owned by `GalleryCanvas`'s rAF loop. */
   cameraWakeRef?: RefObject<(() => void) | null>;
   /** Imperative smoothed gyro tilt feed (coarse pointers). */
@@ -49,14 +58,59 @@ export default function PrintSharpOverlay({
   active,
   photoId,
   src,
+  mediaType = 'image',
+  videoSrc = null,
   cameraWakeRef,
   gyroSubscribe,
 }: PrintSharpOverlayProps) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const readyRef = useRef(false);
   // Late image loads must still wake the scheduler (the tail may already have
   // parked); `onLoad` fires outside the effect.
   const wakeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const registry = getVideoPlaybackRegistry();
+    registry.setPrintFocusActive(true);
+    return () => {
+      registry.setPrintFocusActive(false);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!active || !photoId || mediaType !== 'video' || !videoSrc || !video) return undefined;
+
+    const onLoadedMetadata = () => {
+      const saved = consumePlaybackTime(photoId);
+      if (saved !== null && Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = saved % video.duration;
+      }
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    };
+    const onLoadedData = () => {
+      video.classList.add('is-ready');
+      wakeRef.current?.();
+    };
+
+    if (video.readyState >= 2) {
+      video.classList.add('is-ready');
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    }
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+    video.addEventListener('loadeddata', onLoadedData);
+
+    return () => {
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('loadeddata', onLoadedData);
+      savePlaybackTime(photoId, video.currentTime);
+      video.classList.remove('is-ready');
+    };
+  }, [active, photoId, mediaType, videoSrc]);
 
   useEffect(() => {
     if (!active || !photoId) return undefined;
@@ -256,6 +310,21 @@ export default function PrintSharpOverlay({
               readyRef.current = true;
               wakeRef.current?.();
             }}
+          />
+        ) : null}
+        {mediaType === 'video' && videoSrc ? (
+          <video
+            ref={videoRef}
+            className="print-sharp-video"
+            src={videoSrc}
+            muted
+            loop
+            playsInline
+            autoPlay
+            disablePictureInPicture
+            disableRemotePlayback
+            aria-hidden="true"
+            tabIndex={-1}
           />
         ) : null}
         <span className="photo-paper-grain" />

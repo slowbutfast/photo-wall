@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildLodUrl, longestEdgeParams, normalizeCdnBase } from '@/lib/cdn/lodUrl';
+import {
+  buildLodUrl,
+  buildVideoUrl,
+  longestEdgeParams,
+  normalizeCdnBase,
+  resolvePosterStoragePath,
+  selectVideoResolution,
+} from '@/lib/cdn/lodUrl';
+import type { WallPhoto } from '@/lib/layout/types';
 
 describe('longestEdgeParams', () => {
   it('uses a width constraint for landscape photos', () => {
@@ -51,5 +59,71 @@ describe('normalizeCdnBase', () => {
   it('strips trailing slashes', () => {
     expect(normalizeCdnBase('https://cdn.example.com///')).toBe('https://cdn.example.com');
     expect(normalizeCdnBase('/api/local-uploads/')).toBe('/api/local-uploads');
+  });
+});
+
+describe('video URL & poster helpers', () => {
+  const baseVideo: WallPhoto = {
+    id: 'v1',
+    storagePath: '/guid-123',
+    posterPath: '/albums/a1/v1-poster.jpg',
+    mediaType: 'video',
+    videoProvider: 'bunny_stream',
+    videoStatus: 'ready',
+    videoResolutions: [240, 360, 480, 720],
+    width: 1280,
+    height: 720,
+    aspectRatio: 16 / 9,
+    dominantColor: '#112233',
+    thumbHash: null,
+    sortOrder: 0,
+  };
+
+  it('resolvePosterStoragePath returns posterPath for videos and storagePath for images', () => {
+    expect(resolvePosterStoragePath(baseVideo)).toBe('/albums/a1/v1-poster.jpg');
+    expect(
+      resolvePosterStoragePath({ mediaType: 'image', storagePath: '/albums/a1/p1.jpg', posterPath: null }),
+    ).toBe('/albums/a1/p1.jpg');
+  });
+
+  it('selectVideoResolution picks 480/360 for album tier and largest <= 1080 for print tier', () => {
+    expect(selectVideoResolution([240, 360, 480, 720], 'album')).toBe(480);
+    expect(selectVideoResolution([240, 360, 720], 'album')).toBe(360);
+    expect(selectVideoResolution([720, 1080], 'album')).toBe(720);
+    expect(selectVideoResolution([240], 'album')).toBe(240);
+    expect(selectVideoResolution([240, 360, 480, 720], 'print')).toBe(720);
+    expect(selectVideoResolution([360, 720, 1080, 2160], 'print')).toBe(1080);
+    expect(selectVideoResolution([], 'album')).toBeNull();
+    expect(selectVideoResolution(undefined, 'print')).toBeNull();
+  });
+
+  it('buildVideoUrl builds Bunny Stream MP4 fallback URLs, local raw URLs, and nulls when unready', () => {
+    expect(buildVideoUrl('/photos/api/local-uploads', 'https://vz-1.b-cdn.net/', baseVideo, 'album')).toBe(
+      'https://vz-1.b-cdn.net/guid-123/play_480p.mp4',
+    );
+    expect(buildVideoUrl('/photos/api/local-uploads', 'https://vz-1.b-cdn.net', baseVideo, 'print')).toBe(
+      'https://vz-1.b-cdn.net/guid-123/play_720p.mp4',
+    );
+    expect(
+      buildVideoUrl('/photos/api/local-uploads', null, {
+        ...baseVideo,
+        videoProvider: 'local',
+        storagePath: '/albums/a1/v1.mp4',
+        videoResolutions: undefined,
+      }, 'print'),
+    ).toBe('/photos/api/local-uploads/albums/a1/v1.mp4');
+    expect(
+      buildVideoUrl('/photos/api/local-uploads', 'https://vz-1.b-cdn.net', {
+        ...baseVideo,
+        videoStatus: 'processing',
+      }, 'album'),
+    ).toBeNull();
+    expect(
+      buildVideoUrl('/photos/api/local-uploads', 'https://vz-1.b-cdn.net', {
+        ...baseVideo,
+        mediaType: 'image',
+      }, 'album'),
+    ).toBeNull();
+    expect(buildVideoUrl('/photos/api/local-uploads', null, baseVideo, 'album')).toBeNull();
   });
 });

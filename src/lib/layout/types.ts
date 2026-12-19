@@ -10,6 +10,10 @@ export interface WorldPoint {
   y: number;
 }
 
+export type MediaType = 'image' | 'video';
+export type VideoProvider = 'local' | 'bunny_stream';
+export type VideoStatus = 'ready' | 'processing' | 'failed';
+
 export interface WallPhoto {
   id: string;
   storagePath: string;
@@ -19,6 +23,12 @@ export interface WallPhoto {
   dominantColor: string | null;
   thumbHash: string | null;
   sortOrder: number;
+  mediaType?: MediaType;
+  posterPath?: string | null;
+  videoProvider?: VideoProvider | null;
+  videoStatus?: VideoStatus;
+  videoResolutions?: readonly number[];
+  durationSec?: number | null;
 }
 
 export interface WallSoundtrack {
@@ -50,6 +60,7 @@ export interface WallAlbum {
 
 export interface WallSummary {
   cdnBase: string;
+  videoCdnBase?: string | null;
   albums: WallAlbum[];
 }
 

@@ -34,6 +34,8 @@ import { useWallStore } from '@/store/useWallStore';
 
 import { orderByCaptureTime, readCaptureBytes } from './captureTime';
 import {
+  isImageFileName,
+  isSupportedVideoFileName,
   readDroppedFolders,
   splitAlbumCap,
   type DataTransferItemLike,
@@ -48,15 +50,23 @@ import {
   UploadHttpError,
   type PreparedUpload,
 } from './imageCompressor';
+import {
+  pollVideoUntilReady,
+  prepareVideoFile,
+  uploadPreparedVideo,
+  type PreparedVideo,
+} from './videoPreparer';
 
-type FileState = 'pending' | 'uploading' | 'done' | 'failed';
+type FileState = 'pending' | 'uploading' | 'encoding' | 'done' | 'failed';
 
 interface DraftFile {
   key: string;
   name: string;
   file: File;
+  kind: 'image' | 'video';
   photoId: string;
   prepared: PreparedUpload | null;
+  preparedVideo: PreparedVideo | null;
   state: FileState;
   progress: number;
   error: string | null;
@@ -428,6 +438,96 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
         error: null,
       }));
 
+      if (current.kind === 'video') {
+        let preparedVideo = current.preparedVideo;
+        try {
+          if (!preparedVideo) {
+            preparedVideo = await prepareVideoFile(current.file, { signal });
+            updateFile(albumId, current.key, (file) => ({ ...file, preparedVideo }));
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          updateFile(albumId, current.key, (file) => ({
+            ...file,
+            state: 'failed',
+            error: errorMessage(error),
+          }));
+          continue;
+        }
+        if (signal.aborted) return;
+
+        let uploadResult: Awaited<ReturnType<typeof uploadPreparedVideo>> | null = null;
+        let lastVideoError: unknown = null;
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+          if (signal.aborted) return;
+          try {
+            uploadResult = await uploadPreparedVideo({
+              albumId,
+              photoId: current.photoId,
+              file: current.file,
+              prepared: preparedVideo,
+              sortOrder: index,
+              onProgress: (progress) => {
+                updateFile(albumId, current.key, (file) => ({ ...file, progress }));
+              },
+              signal,
+            });
+            lastVideoError = null;
+            break;
+          } catch (error) {
+            if (signal.aborted) return;
+            lastVideoError = error;
+            if (!isRetryableUploadError(error)) break;
+          }
+        }
+        if (signal.aborted) return;
+
+        if (lastVideoError || !uploadResult) {
+          updateFile(albumId, current.key, (file) => ({
+            ...file,
+            state: 'failed',
+            error: lastVideoError ? errorMessage(lastVideoError) : 'Video upload failed',
+          }));
+          continue;
+        }
+
+        if (uploadResult.needsEncodingPoll) {
+          updateFile(albumId, current.key, (file) => ({
+            ...file,
+            state: 'encoding',
+            progress: 1,
+            error: null,
+          }));
+          void pollVideoUntilReady(uploadResult.photo.id, {
+            signal,
+            onUpdate: (updated) => {
+              if (updated.videoStatus === 'ready') {
+                updateFile(albumId, current.key, (file) => ({
+                  ...file,
+                  state: 'done',
+                  progress: 1,
+                  error: null,
+                }));
+              } else if (updated.videoStatus === 'failed') {
+                updateFile(albumId, current.key, (file) => ({
+                  ...file,
+                  state: 'failed',
+                  error: 'Video encoding failed.',
+                }));
+              }
+            },
+          });
+        } else {
+          updateFile(albumId, current.key, (file) => ({
+            ...file,
+            state: 'done',
+            progress: 1,
+            error: null,
+          }));
+        }
+        continue;
+      }
+
       let prepared: PreparedUpload;
       try {
         prepared = await ensurePrepared(
@@ -607,8 +707,10 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
     // The guard reads the synchronously updated ref, not render state: a fast
     // click between "all done" and "saving" rendering must still be a no-op.
     if (!draft || draft.saving || draft.published || draft.discarding) return;
-    const allDone = draft.files.every((file) => file.state === 'done');
-    if (!allDone) return;
+    const allUploaded = draft.files.every(
+      (file) => file.state === 'done' || file.state === 'encoding',
+    );
+    if (!allUploaded) return;
 
     const title = liveTitle(draft, settingsRef.current);
     updateDraft(albumId, (current) => ({ ...current, saving: true, publishError: null }));
@@ -707,8 +809,10 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
             key: `${albumId}-${index}`,
             name: file.name,
             file,
+            kind: isSupportedVideoFileName(file.name) ? 'video' : 'image',
             photoId: uuidv7(),
             prepared: null,
+            preparedVideo: null,
             state: 'pending',
             progress: 0,
             error: null,
@@ -733,7 +837,7 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
         }
         if (group.skipped.length > 0) {
           notices.push(
-            `${group.skipped.length} video${
+            `${group.skipped.length} unsupported file${
               group.skipped.length === 1 ? '' : 's'
             } skipped while reading ${title}.`,
           );
@@ -770,14 +874,19 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (files.length === 0) return;
-    const images = files.filter((file) =>
-      file.type === 'image/jpeg' ||
-      file.type === 'image/png' ||
-      file.type === 'image/webp' ||
-      /\.(jpe?g|png|webp)$/i.test(file.name),
+    const accepted = files.filter(
+      (file) =>
+        isImageFileName(file.name) ||
+        isSupportedVideoFileName(file.name) ||
+        file.type === 'image/jpeg' ||
+        file.type === 'image/png' ||
+        file.type === 'image/webp' ||
+        file.type === 'video/mp4' ||
+        file.type === 'video/quicktime' ||
+        file.type === 'video/webm',
     );
-    const skipped = files.filter((file) => !images.includes(file)).map((file) => file.name);
-    await beginUpload([{ folder: '', files: images, skipped }]);
+    const skipped = files.filter((file) => !accepted.includes(file)).map((file) => file.name);
+    await beginUpload([{ folder: '', files: accepted, skipped }]);
   };
 
   const inspectYoutube = async () => {
@@ -884,7 +993,7 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
       >
         <span className="folder-dropzone-title">Drop an album folder</span>
         <span className="folder-dropzone-sub">
-          Recursive read, images only. Videos are skipped with a notice.
+          Recursive read — JPG, PNG, WebP, MP4, MOV and WebM.
         </span>
         <input
           ref={fileInputRef}
@@ -996,30 +1105,39 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
       <div className="admin-draft-list">
         {drafts.map((draft) => {
           const done = draft.files.filter((file) => file.state === 'done').length;
+          const encoding = draft.files.filter((file) => file.state === 'encoding').length;
           const failed = draft.files.filter((file) => file.state === 'failed').length;
-          const allDone = done === draft.files.length && draft.files.length > 0;
+          const allUploaded = done + encoding === draft.files.length && draft.files.length > 0;
           return (
             <article key={draft.albumId} className="admin-draft">
               <header className="admin-draft-header">
                 <strong>{draft.title}</strong>
                 <span className="admin-draft-status">
-                  {getDraftStatusLabel({
-                    published: draft.published,
-                    saving: draft.saving,
-                    failed,
-                    savedAsDraft: draft.savedSettings !== null,
-                    allDone,
-                    done,
-                    total: draft.files.length,
-                  })}
+                  {encoding > 0 && allUploaded
+                    ? draft.published
+                      ? `Published · ${encoding} encoding…`
+                      : `Ready (${encoding} encoding…)`
+                    : getDraftStatusLabel({
+                        published: draft.published,
+                        saving: draft.saving,
+                        failed,
+                        savedAsDraft: draft.savedSettings !== null,
+                        allDone: allUploaded,
+                        done: done + encoding,
+                        total: draft.files.length,
+                      })}
                 </span>
               </header>
               <div className="admin-progress" aria-hidden="true">
-                <span style={{ width: `${draft.files.length ? (done / draft.files.length) * 100 : 0}%` }} />
+                <span
+                  style={{
+                    width: `${draft.files.length ? ((done + encoding) / draft.files.length) * 100 : 0}%`,
+                  }}
+                />
               </div>
               {draft.skipped.length > 0 ? (
                 <p className="admin-note">
-                  Skipped {draft.skipped.length} non-image file
+                  Skipped {draft.skipped.length} unsupported file
                   {draft.skipped.length === 1 ? '' : 's'}.
                 </p>
               ) : null}
@@ -1046,7 +1164,7 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
                     Retry failed uploads
                   </button>
                 ) : null}
-                {allDone && !draft.published ? (
+                {allUploaded && !draft.published ? (
                   <button
                     type="button"
                     className="admin-button admin-button-primary"

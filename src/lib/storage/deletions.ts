@@ -3,29 +3,54 @@ import {
   deletePhotoRow,
   listDeletingAlbums,
   listDeletingPhotos,
+  listPhotosForAlbum,
 } from '@/db/repository';
 import type { Photo } from '@/db/schema';
 
-import { getStorageAdapter } from './index';
+import { getBunnyStreamClient, getStorageAdapter } from './index';
 
 export interface SweepResult {
   retried: number;
   failed: number;
 }
 
-/** Finishes an album tombstone: storage delete → wildcard purge → row delete. */
+/** Finishes an album tombstone: Bunny Stream deletes → storage delete → wildcard purge → row delete. */
 export async function purgeAlbumTombstone(albumId: string): Promise<void> {
   const storage = getStorageAdapter();
+  const bunnyStream = getBunnyStreamClient();
+  const albumPhotos = await listPhotosForAlbum(albumId);
+  for (const photo of albumPhotos) {
+    if (photo.videoProvider === 'bunny_stream' && photo.videoProviderId && bunnyStream) {
+      await bunnyStream.deleteVideo(photo.videoProviderId);
+    }
+  }
   await storage.deletePrefix(`/albums/${albumId}/`);
   await storage.purgeWildcard(`/albums/${albumId}/*`);
   await deleteAlbumRows(albumId);
 }
 
-/** Finishes a photo tombstone: object delete → wildcard purge → row delete. */
+/** Finishes a photo tombstone: poster/video deletes → wildcard purge → row delete. */
 export async function purgePhotoTombstone(photo: Photo): Promise<void> {
   const storage = getStorageAdapter();
-  await storage.deleteObject(photo.storagePath);
-  await storage.purgeWildcard(`/albums/${photo.albumId}/${photo.id}.*`);
+  if (photo.mediaType === 'video') {
+    if (photo.posterPath) {
+      await storage.deleteObject(photo.posterPath);
+      await storage.purgeWildcard(`/albums/${photo.albumId}/${photo.id}-poster.*`);
+    }
+    if (photo.videoProvider === 'bunny_stream' && photo.videoProviderId) {
+      const bunnyStream = getBunnyStreamClient();
+      if (!bunnyStream) {
+        throw new Error('Bunny Stream client is not configured to delete video tombstone');
+      }
+      await bunnyStream.deleteVideo(photo.videoProviderId);
+    } else {
+      await storage.deleteObject(photo.storagePath);
+      await storage.purgeWildcard(`/albums/${photo.albumId}/${photo.id}.*`);
+    }
+  } else {
+    await storage.deleteObject(photo.storagePath);
+    await storage.purgeWildcard(`/albums/${photo.albumId}/${photo.id}.*`);
+  }
   await deletePhotoRow(photo.id);
 }
 

@@ -17,10 +17,14 @@
 export interface CspOptions {
   /** Public CDN origin (scheme + host) for photos, or `null` when none applies. */
   cdnOrigin: string | null;
+  /** Optional video CDN origin (e.g. Bunny Stream Pull Zone) for `media-src`. */
+  videoCdnOrigin?: string | null;
   /** Dev needs `'unsafe-eval'` (React refresh) and `ws:` (HMR). */
   isDev: boolean;
   /** Studio-only: allow `https://www.youtube.com` for the IFrame API probe. */
   allowYoutubeApi?: boolean;
+  /** Studio-only: allow direct browser TUS uploads to `https://video.bunnycdn.com`. */
+  allowBunnyStreamUpload?: boolean;
 }
 
 /** Scheme + host of a CDN base, or `null` for empty, root-relative or invalid input. */
@@ -36,10 +40,20 @@ export function cdnOriginFrom(base: string | undefined): string | null {
 
 export function buildContentSecurityPolicy({
   cdnOrigin,
+  videoCdnOrigin = null,
   isDev,
   allowYoutubeApi = false,
+  allowBunnyStreamUpload = false,
 }: CspOptions): string {
   const youtubeApi = allowYoutubeApi ? ['https://www.youtube.com'] : [];
+  const mediaOrigins = [
+    ...(cdnOrigin ? [cdnOrigin] : []),
+    ...(videoCdnOrigin && videoCdnOrigin !== cdnOrigin ? [videoCdnOrigin] : []),
+  ];
+  const connectExtras = [
+    ...(isDev ? ['ws:'] : []),
+    ...(allowBunnyStreamUpload ? ['https://video.bunnycdn.com'] : []),
+  ];
   const directives: Array<[string, string[]]> = [
     ['default-src', ["'self'"]],
     [
@@ -48,8 +62,9 @@ export function buildContentSecurityPolicy({
     ],
     ['style-src', ["'self'", "'unsafe-inline'"]],
     ['img-src', ["'self'", 'data:', 'blob:', ...(cdnOrigin ? [cdnOrigin] : [])]],
+    ['media-src', ["'self'", 'blob:', ...mediaOrigins]],
     ['font-src', ["'self'"]],
-    ['connect-src', ["'self'", ...(isDev ? ['ws:'] : [])]],
+    ['connect-src', ["'self'", ...connectExtras]],
     ['frame-src', ['https://www.youtube-nocookie.com', ...youtubeApi]],
     ['object-src', ["'none'"]],
     ['base-uri', ["'self'"]],

@@ -215,3 +215,68 @@ describe('GET /api/local-uploads?width= disk-cached derivatives', () => {
     expect(missing.status).toBe(404);
   });
 });
+
+describe('GET /api/local-uploads HTTP Range streaming for video playback', () => {
+  const sampleVideo = new Uint8Array(Array.from({ length: 128 }, (_, index) => index));
+
+  beforeAll(async () => {
+    await writeFile(path.join(uploadDir, 'albums', 'a1', 'clip.mp4'), sampleVideo);
+  });
+
+  it('serves 200 with video/mp4 and Accept-Ranges: bytes when no Range header is sent', async () => {
+    const response = await request(['albums', 'a1', 'clip.mp4']);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('video/mp4');
+    expect(response.headers.get('accept-ranges')).toBe('bytes');
+    expect(response.headers.get('content-length')).toBe(String(sampleVideo.byteLength));
+    expect((await responseBuffer(response)).equals(Buffer.from(sampleVideo))).toBe(true);
+  });
+
+  it('serves 206 Partial Content for explicit, open-ended, and suffix Range headers', async () => {
+    const explicit = await getLocalUpload(
+      new Request('http://localhost:3000/api/local-uploads/albums/a1/clip.mp4', {
+        headers: { range: 'bytes=0-1' },
+      }),
+      { params: Promise.resolve({ path: ['albums', 'a1', 'clip.mp4'] }) },
+    );
+    expect(explicit.status).toBe(206);
+    expect(explicit.headers.get('content-type')).toBe('video/mp4');
+    expect(explicit.headers.get('accept-ranges')).toBe('bytes');
+    expect(explicit.headers.get('content-range')).toBe('bytes 0-1/128');
+    expect(explicit.headers.get('content-length')).toBe('2');
+    expect([...(await responseBuffer(explicit))]).toEqual([0, 1]);
+
+    const openEnded = await getLocalUpload(
+      new Request('http://localhost:3000/api/local-uploads/albums/a1/clip.mp4', {
+        headers: { range: 'bytes=120-' },
+      }),
+      { params: Promise.resolve({ path: ['albums', 'a1', 'clip.mp4'] }) },
+    );
+    expect(openEnded.status).toBe(206);
+    expect(openEnded.headers.get('content-range')).toBe('bytes 120-127/128');
+    expect(openEnded.headers.get('content-length')).toBe('8');
+    expect([...(await responseBuffer(openEnded))]).toEqual([120, 121, 122, 123, 124, 125, 126, 127]);
+
+    const suffix = await getLocalUpload(
+      new Request('http://localhost:3000/api/local-uploads/albums/a1/clip.mp4', {
+        headers: { range: 'bytes=-4' },
+      }),
+      { params: Promise.resolve({ path: ['albums', 'a1', 'clip.mp4'] }) },
+    );
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get('content-range')).toBe('bytes 124-127/128');
+    expect(suffix.headers.get('content-length')).toBe('4');
+    expect([...(await responseBuffer(suffix))]).toEqual([124, 125, 126, 127]);
+  });
+
+  it('returns 416 Range Not Satisfiable for out-of-bounds ranges', async () => {
+    const response = await getLocalUpload(
+      new Request('http://localhost:3000/api/local-uploads/albums/a1/clip.mp4', {
+        headers: { range: 'bytes=999999-' },
+      }),
+      { params: Promise.resolve({ path: ['albums', 'a1', 'clip.mp4'] }) },
+    );
+    expect(response.status).toBe(416);
+    expect(response.headers.get('content-range')).toBe('bytes */128');
+  });
+});

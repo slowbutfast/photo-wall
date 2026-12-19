@@ -173,6 +173,8 @@ export interface GalleryCanvasProps {
   albums: readonly WallAlbum[];
   /** Longest-edge LOD URL builder bound to the manifest's CDN base. */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Optional progressive video URL builder for ready living video prints. */
+  videoUrl?: (photo: WallPhoto, tier: 'album' | 'print') => string | null;
   theme: PlaygroundTheme;
   /** `public` is read-only; `preview` marks drafts and reports selection. */
   mode?: GalleryCanvasMode;
@@ -247,6 +249,7 @@ function albumPhotoFrameRight(album: WallAlbum): number {
 export default function GalleryCanvas({
   albums: rawAlbums,
   lodUrl,
+  videoUrl,
   theme,
   mode = 'public',
   selectedAlbumId = null,
@@ -1022,10 +1025,10 @@ export default function GalleryCanvas({
   const focusedAlbum = focusedAlbumId ? albums.find((candidate) => candidate.id === focusedAlbumId) : undefined;
   const focusedPhotoIndex =
     focusedAlbum && focusedPhotoId ? focusedAlbum.photos.findIndex((photo) => photo.id === focusedPhotoId) : -1;
-  const printSrc =
-    focusedAlbum && focusedPhotoIndex >= 0
-      ? lodUrl(focusedAlbum.photos[focusedPhotoIndex], PRINT_FOCUS_LOD_WIDTH)
-      : null;
+  const focusedPhoto =
+    focusedAlbum && focusedPhotoIndex >= 0 ? focusedAlbum.photos[focusedPhotoIndex] : null;
+  const printSrc = focusedPhoto ? lodUrl(focusedPhoto, PRINT_FOCUS_LOD_WIDTH) : null;
+  const printVideoSrc = focusedPhoto ? (videoUrl?.(focusedPhoto, 'print') ?? null) : null;
   useEffect(() => {
     if (tier !== 'print' || !focusedAlbum || focusedPhotoIndex < 0) return;
     for (const offset of [1, -1]) {
@@ -1081,6 +1084,7 @@ export default function GalleryCanvas({
                   <AlbumTier
                     album={album}
                     lodUrl={lodUrl}
+                    videoUrl={videoUrl}
                     lodWidth={lodWidth}
                     tier={tier}
                     scale={scale}
@@ -1107,6 +1111,8 @@ export default function GalleryCanvas({
         active={tier === 'print'}
         photoId={focusedPhotoId}
         src={printSrc}
+        mediaType={focusedPhoto?.mediaType}
+        videoSrc={printVideoSrc}
         cameraWakeRef={overlayWakeRef}
         gyroSubscribe={gyro.subscribe}
       />
@@ -1125,6 +1131,7 @@ export default function GalleryCanvas({
 interface AlbumTierProps {
   album: WallAlbum;
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  videoUrl?: (photo: WallPhoto, tier: 'album' | 'print') => string | null;
   lodWidth: number;
   tier: ZoomTier;
   scale: number;
@@ -1145,6 +1152,7 @@ interface AlbumTierProps {
 function AlbumTier({
   album,
   lodUrl,
+  videoUrl,
   lodWidth,
   tier,
   scale,
@@ -1211,6 +1219,7 @@ function AlbumTier({
               index={index}
               frameSize={{ width: frame.width * 100, height: frame.height * 100 }}
               lodUrl={lodUrl}
+              videoUrl={videoUrl}
               lodWidth={lodWidth}
               tier={tier}
               scale={scale}

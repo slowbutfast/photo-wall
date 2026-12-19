@@ -46,6 +46,17 @@ export const photos = sqliteTable(
     aspectRatio: real('aspect_ratio').notNull(),
     dominantColor: text('dominant_color'),
     thumbHash: text('thumb_hash'),
+    mediaType: text('media_type', { enum: ['image', 'video'] })
+      .notNull()
+      .default('image'),
+    posterPath: text('poster_path'),
+    videoProvider: text('video_provider', { enum: ['local', 'bunny_stream'] }),
+    videoProviderId: text('video_provider_id'),
+    videoStatus: text('video_status', { enum: ['ready', 'processing', 'failed'] })
+      .notNull()
+      .default('ready'),
+    videoResolutions: text('video_resolutions'),
+    durationSec: real('duration_sec'),
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
       .notNull()

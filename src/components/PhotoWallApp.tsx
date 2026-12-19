@@ -140,7 +140,12 @@ export default function PhotoWallApp({
       style={playgroundThemeStyle(theme) as CSSProperties}
     >
       <main className="gallery-stage">
-        <PlaygroundGallery albums={manifest.albums} lodUrl={manifest.lodUrl} theme={theme} />
+        <PlaygroundGallery
+          albums={manifest.albums}
+          lodUrl={manifest.lodUrl}
+          videoUrl={manifest.videoUrl}
+          theme={theme}
+        />
         <GalleryHud />
         <PhotoFocusBar />
       </main>

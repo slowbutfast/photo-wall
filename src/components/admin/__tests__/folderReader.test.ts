@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectImagesFromEntries,
+  collectMediaFromEntries,
   groupByLeafFolder,
   isImageFileName,
+  isSupportedMediaFileName,
+  isSupportedVideoFileName,
   isVideoFileName,
   readAllDirectoryEntries,
   readDroppedFolders,
@@ -179,10 +182,11 @@ describe('readEntryTree', () => {
 });
 
 describe('readDroppedFolders', () => {
-  it('reads a dropped folder with 120 photos and 3 videos past the page limit', async () => {
+  it('reads a dropped folder with 120 photos and 3 mp4 videos past the page limit', async () => {
     const photos = Array.from({ length: 120 }, (_, index) => fileEntry(`photo-${index}.jpg`));
     const videos = Array.from({ length: 3 }, (_, index) => fileEntry(`clip-${index}.mp4`));
-    const root = directoryEntry('Trip', [...photos, ...videos]);
+    const unsupported = [fileEntry('legacy.mkv')];
+    const root = directoryEntry('Trip', [...photos, ...videos, ...unsupported]);
 
     const items: DataTransferItemLike[] = [
       { kind: 'file', webkitGetAsEntry: () => root },
@@ -191,9 +195,8 @@ describe('readDroppedFolders', () => {
 
     expect(groups).toHaveLength(1);
     expect(groups[0].folder).toBe('Trip');
-    expect(groups[0].files).toHaveLength(120);
-    expect(groups[0].skipped).toHaveLength(3);
-    expect(groups[0].skipped).toContain('Trip/clip-0.mp4');
+    expect(groups[0].files).toHaveLength(123);
+    expect(groups[0].skipped).toEqual(['Trip/legacy.mkv']);
   });
 
   it('splits nested leaf folders into separate albums', async () => {
@@ -206,16 +209,17 @@ describe('readDroppedFolders', () => {
     expect(folders).toEqual(['Day 2', 'Trip']);
   });
 
-  it('accepts flat image files dropped without a directory entry', async () => {
+  it('accepts flat image and supported video files dropped without a directory entry', async () => {
     const items: DataTransferItemLike[] = [
       { kind: 'file', getAsFile: () => fakeFile('a.jpg') },
       { kind: 'file', getAsFile: () => fakeFile('clip.mp4') },
+      { kind: 'file', getAsFile: () => fakeFile('raw.avi') },
     ];
     const groups = await readDroppedFolders(items);
     expect(groups).toHaveLength(1);
     expect(groups[0].folder).toBe('');
-    expect(groups[0].files).toHaveLength(1);
-    expect(groups[0].skipped).toEqual(['clip.mp4']);
+    expect(groups[0].files).toHaveLength(2);
+    expect(groups[0].skipped).toEqual(['raw.avi']);
   });
 });
 
@@ -232,5 +236,33 @@ describe('splitAlbumCap', () => {
   it('leaves folders within the cap untouched', () => {
     const files = Array.from({ length: 20 }, (_, index) => fakeFile(`photo-${index}.jpg`));
     expect(splitAlbumCap(files, 20)).toEqual({ accepted: files, overflow: 0 });
+  });
+});
+
+describe('supported video classification & mixed media drops', () => {
+  it('accepts mp4, mov, webm, m4v and rejects avi, mkv, ogv', () => {
+    for (const name of ['a.mp4', 'b.MOV', 'c.webm', 'd.m4v']) {
+      expect(isSupportedVideoFileName(name)).toBe(true);
+      expect(isSupportedMediaFileName(name)).toBe(true);
+    }
+    for (const name of ['a.avi', 'b.mkv', 'c.ogv', 'd.txt']) {
+      expect(isSupportedVideoFileName(name)).toBe(false);
+    }
+  });
+
+  it('keeps supported images and videos together in collectMediaFromEntries and skips unsupported', () => {
+    const entries = [
+      droppedFile('a.jpg', 'Trip/a.jpg'),
+      droppedFile('b.mp4', 'Trip/b.mp4'),
+      droppedFile('c.mov', 'Trip/c.mov'),
+      droppedFile('d.mkv', 'Trip/d.mkv'),
+    ];
+    const { media, skipped } = collectMediaFromEntries(entries);
+    expect(media.map((entry) => entry.relativePath)).toEqual([
+      'Trip/a.jpg',
+      'Trip/b.mp4',
+      'Trip/c.mov',
+    ]);
+    expect(skipped).toEqual(['Trip/d.mkv']);
   });
 });

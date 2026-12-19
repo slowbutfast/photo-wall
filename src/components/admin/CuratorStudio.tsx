@@ -389,6 +389,12 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
         dominantColor: photo.dominantColor,
         thumbHash: photo.thumbHash,
         sortOrder: index,
+        mediaType: photo.mediaType,
+        posterPath: photo.posterPath,
+        videoProvider: photo.videoProvider,
+        videoStatus: photo.videoStatus,
+        videoResolutions: photo.videoResolutions,
+        durationSec: photo.durationSec,
       }));
       return {
         ...album,
@@ -462,6 +468,7 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
           <GalleryCanvas
             albums={previewAlbums}
             lodUrl={manifest.lodUrl}
+            videoUrl={manifest.videoUrl}
             theme={theme}
             mode="preview"
             selectedAlbumId={selectedAlbumId}
@@ -656,8 +663,8 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
               <h2 className="studio-panel-title">Upload an Album</h2>
             </div>
             <p className="admin-note">
-              Drop a folder of up to {MAX_PHOTOS_PER_ALBUM} images. Drafts appear on the preview
-              wall with a dashed mat until published.
+              Drop a folder of up to {MAX_PHOTOS_PER_ALBUM} photos &amp; videos. Drafts appear on
+              the preview wall with a dashed mat until published.
             </p>
             <FolderDropzone onWallChanged={refreshStudio} />
           </section>

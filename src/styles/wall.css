@@ -1135,6 +1135,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  isolation: isolate;
   background: #141412;
   box-shadow: none;
 }
@@ -1148,10 +1149,30 @@
   pointer-events: none;
 }
 
+.playground-wall-root .photo-video,
+.playground-wall-root .print-sharp-video {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.playground-wall-root .photo-video.is-ready,
+.playground-wall-root .print-sharp-video.is-ready {
+  opacity: 1;
+}
+
 .playground-wall-root .photo-paper-grain {
   display: block;
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   opacity: 0.26;
   mix-blend-mode: soft-light;
@@ -1162,6 +1183,7 @@
   display: block;
   position: absolute;
   inset: -65%;
+  z-index: 3;
   pointer-events: none;
   opacity: var(--sheen-intensity);
   mix-blend-mode: screen;
@@ -1361,6 +1383,7 @@
   left: 0;
   top: 0;
   overflow: hidden;
+  isolation: isolate;
   opacity: 0;
   pointer-events: none;
   background: #141412;
