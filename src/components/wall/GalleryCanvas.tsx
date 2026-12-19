@@ -43,6 +43,7 @@ import {
   fitBoundsToViewport,
   includeTitleSign,
   interpolateZoom,
+  screenToWorld,
   TITLE_SIGN_GAP,
   TITLE_SIGN_WIDTH,
   worldPerPixel,
@@ -51,7 +52,13 @@ import {
   zoomToCursor,
   type Bounds,
   type CameraState,
+  type WorldPoint,
 } from '@/lib/camera/cameraMath';
+import {
+  computeWheelZoomFactor,
+  resolveZoomFocusTransition,
+  type ZoomFocusDirection,
+} from '@/lib/camera/zoomFocus';
 import {
   CELL_SIZE,
   ISLAND_PADDING,
@@ -308,6 +315,7 @@ export default function GalleryCanvas({
   const [containerTier, setContainerTier] = useState<ZoomTier>('album');
 
   const viewMode = useWallStore((state) => state.viewMode);
+  const focusSource = useWallStore((state) => state.focusSource);
   const overviewNonce = useWallStore((state) => state.overviewNonce);
   const focusedAlbumId = useWallStore((state) => state.focusedAlbumId);
   const focusedPhotoId = useWallStore((state) => state.focusedPhotoId);
@@ -326,6 +334,7 @@ export default function GalleryCanvas({
   const goOverview = useWallStore((state) => state.goOverview);
   const returnOneLevel = useWallStore((state) => state.returnOneLevel);
   const stepPhoto = useWallStore((state) => state.stepPhoto);
+  const syncFocusFromZoom = useWallStore((state) => state.syncFocusFromZoom);
 
   const selectAlbum = useCallback(
     (albumId: string) => {
@@ -343,6 +352,9 @@ export default function GalleryCanvas({
       })),
     [rawAlbums],
   );
+  const albumsRef = useRef(albums);
+  albumsRef.current = albums;
+  const safariGestureScaleRef = useRef<number | null>(null);
 
   const placements = useMemo<AlbumPlacement[]>(
     () => albums.map((album) => ({ id: album.id, position: album.position, bounds: album.bounds })),
@@ -693,6 +705,7 @@ export default function GalleryCanvas({
   }, [albums.length, mode, overviewNonce, titleColumnGutter, viewMode]);
 
   useEffect(() => {
+    if (focusSource === 'zoom') return;
     const album = albums.find((candidate) => candidate.id === focusedAlbumId);
     if (viewMode === 'overview' || !album) return;
 
@@ -731,7 +744,7 @@ export default function GalleryCanvas({
         : frameBounds(bounds, padding);
     flyTo(target, 720);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, focusedAlbumId, focusedPhotoId, albums]);
+  }, [viewMode, focusSource, focusedAlbumId, focusedPhotoId, albums]);
 
   // Stop a playing soundtrack when the visitor zooms back out to macro tier.
   useEffect(() => {
@@ -760,6 +773,29 @@ export default function GalleryCanvas({
   }, [glareToggleCount, glareOff]);
 
   // --- gestures -------------------------------------------------------------
+  const evaluateZoomFocus = useCallback(
+    (direction: ZoomFocusDirection, anchorWorld: WorldPoint) => {
+      if (flightRef.current) return;
+      const store = useWallStore.getState();
+      const current = {
+        viewMode: store.viewMode,
+        albumId: store.focusedAlbumId,
+        photoId: store.focusedPhotoId,
+      };
+      const next = resolveZoomFocusTransition({
+        direction,
+        camera: cameraRef.current,
+        anchorWorld,
+        viewport: viewportRef.current,
+        albums: albumsRef.current,
+        current,
+      });
+      // Non-yanking sync: never calls `onSelectAlbum` in Studio preview mode.
+      syncFocusFromZoom(next);
+    },
+    [syncFocusFromZoom],
+  );
+
   const zoomBy = useCallback(
     (cursorX: number, cursorY: number, factor: number) => {
       const view = viewportRef.current;
@@ -777,9 +813,18 @@ export default function GalleryCanvas({
       targetRef.current = { ...next };
       flightRef.current = null;
       markGesture();
+      if (factor !== 1) {
+        const anchorWorld = screenToWorld(
+          { x: cursorX, y: cursorY },
+          next,
+          { width: view.width, height: view.height },
+          CAMERA_FOV_DEG,
+        );
+        evaluateZoomFocus(factor > 1 ? 'in' : 'out', anchorWorld);
+      }
       requestFrame();
     },
-    [markGesture, requestFrame],
+    [evaluateZoomFocus, markGesture, requestFrame],
   );
 
   const panByPixels = useCallback(
@@ -800,8 +845,9 @@ export default function GalleryCanvas({
       targetRef.current = { ...next };
       flightRef.current = null;
       markGesture();
+      evaluateZoomFocus('pan', { x: next.x, y: next.y });
     },
-    [markGesture],
+    [evaluateZoomFocus, markGesture],
   );
 
   // Wired through a ref so the rAF callback (defined above) can apply
@@ -840,7 +886,7 @@ export default function GalleryCanvas({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const rect = element.getBoundingClientRect();
-      const factor = Math.exp(-event.deltaY * 0.0014);
+      const factor = computeWheelZoomFactor(event);
       zoomBy(event.clientX - rect.left, event.clientY - rect.top, factor);
       requestFrame();
     };
@@ -936,10 +982,39 @@ export default function GalleryCanvas({
     };
 
     // WebKit still pinch-zooms the *page* on iOS Safari despite
-    // `touch-action: none`; the Safari-only `gesture*` events are the only way
-    // to suppress that. They never fire elsewhere, so registering them is inert.
-    const onGesture = (event: Event) => {
+    // `touch-action: none`; always `preventDefault()` to suppress that.
+    // On macOS Safari, trackpad two-finger pinch arrives as `GestureEvent`
+    // with ZERO touch pointers active (`pointers.length === 0`); apply its
+    // incremental `scale` anchored at the cursor while keeping iOS touch pinch
+    // strictly single-path through `pinchGesture.ts`.
+    type WebKitGestureEvent = Event & { scale?: number; clientX?: number; clientY?: number };
+    const onGestureStart = (event: Event) => {
       event.preventDefault();
+      const ge = event as WebKitGestureEvent;
+      safariGestureScaleRef.current =
+        typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0 ? ge.scale : 1;
+    };
+    const onGestureChange = (event: Event) => {
+      event.preventDefault();
+      if (gestureRef.current.pointers.length > 0) return;
+      const ge = event as WebKitGestureEvent;
+      const scaleVal =
+        typeof ge.scale === 'number' && Number.isFinite(ge.scale) && ge.scale > 0
+          ? ge.scale
+          : null;
+      const prevScale = safariGestureScaleRef.current;
+      if (scaleVal === null || prevScale === null || prevScale <= 0) return;
+      const factor = scaleVal / prevScale;
+      safariGestureScaleRef.current = scaleVal;
+      if (!Number.isFinite(factor) || Math.abs(factor - 1) < 1e-4) return;
+      const rect = element.getBoundingClientRect();
+      const cursorX = typeof ge.clientX === 'number' ? ge.clientX - rect.left : rect.width / 2;
+      const cursorY = typeof ge.clientY === 'number' ? ge.clientY - rect.top : rect.height / 2;
+      zoomBy(cursorX, cursorY, factor);
+      requestFrame();
+    };
+    const onGestureEnd = () => {
+      safariGestureScaleRef.current = null;
     };
 
     element.addEventListener('wheel', onWheel, { passive: false });
@@ -948,8 +1023,9 @@ export default function GalleryCanvas({
     element.addEventListener('pointerup', endPointer);
     element.addEventListener('pointercancel', endPointer);
     element.addEventListener('click', onClick);
-    element.addEventListener('gesturestart', onGesture, { passive: false });
-    element.addEventListener('gesturechange', onGesture, { passive: false });
+    element.addEventListener('gesturestart', onGestureStart, { passive: false });
+    element.addEventListener('gesturechange', onGestureChange, { passive: false });
+    element.addEventListener('gestureend', onGestureEnd);
     return () => {
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('pointerdown', onPointerDown);
@@ -957,8 +1033,9 @@ export default function GalleryCanvas({
       element.removeEventListener('pointerup', endPointer);
       element.removeEventListener('pointercancel', endPointer);
       element.removeEventListener('click', onClick);
-      element.removeEventListener('gesturestart', onGesture);
-      element.removeEventListener('gesturechange', onGesture);
+      element.removeEventListener('gesturestart', onGestureStart);
+      element.removeEventListener('gesturechange', onGestureChange);
+      element.removeEventListener('gestureend', onGestureEnd);
     };
   }, [goOverview, markGesture, requestFrame, returnOneLevel, zoomBy]);
 
