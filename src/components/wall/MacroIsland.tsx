@@ -27,9 +27,11 @@
 
 import { useEffect, useRef } from 'react';
 
+import { computeContactSheetLayout } from '@/lib/cdn/contactSheetLayout';
 import { WORLD_SCALE } from '@/lib/layout/islandLayout';
 import type { WallAlbum, WallPhoto } from '@/lib/layout/types';
 
+import { decodeThumbHashCanvas } from './thumbHashCache';
 import {
   planMacroMosaic,
   type MacroMosaicPalette,
@@ -56,10 +58,11 @@ function mosaicSignature(
   album: WallAlbum,
   lodUrl: (photo: WallPhoto, longestEdge: number) => string,
   paletteKey: string,
+  contactSheetUrl: string | null,
 ): string {
   const sample = album.photos[0] ? lodUrl(album.photos[0], MACRO_MOSAIC_LOD) : '';
   const described = album.description?.trim() ? 1 : 0;
-  return `${album.id}|${album.photos.map((photo) => photo.id).join(',')}|${album.bounds.width}x${album.bounds.height}|${sample}|${described}|${paletteKey}`;
+  return `${album.id}|${album.photos.map((photo) => photo.id).join(',')}|${album.bounds.width}x${album.bounds.height}|${sample}|${described}|${paletteKey}|${contactSheetUrl ?? ''}`;
 }
 
 /** Zero a dead canvas immediately; defer a still-mounted one to unmount cleanup. */
@@ -167,7 +170,7 @@ function paintPlaceholder(
 function paintCell(
   context: CanvasRenderingContext2D,
   cell: MosaicCell,
-  image: HTMLImageElement,
+  image: CanvasImageSource,
 ): void {
   context.drawImage(
     image,
@@ -178,13 +181,39 @@ function paintCell(
   );
 }
 
+/**
+ * Zero-network immediate cell placeholder from manifest metadata. Skips any
+ * cell whose photo carries neither `dominantColor` nor `thumbHash`, leaving
+ * legacy fixtures' paint logs untouched.
+ */
+function paintCellBackdrop(
+  context: CanvasRenderingContext2D,
+  cell: MosaicCell,
+  photo: WallPhoto,
+): void {
+  const x = cell.x + 1;
+  const y = cell.y + 1;
+  const width = Math.max(1, cell.width - 2);
+  const height = Math.max(1, cell.height - 2);
+
+  if (photo.dominantColor) {
+    context.fillStyle = photo.dominantColor;
+    context.fillRect(x, y, width, height);
+  }
+  if (photo.thumbHash) {
+    const thumbCanvas = decodeThumbHashCanvas(photo.thumbHash);
+    if (thumbCanvas) context.drawImage(thumbCanvas, x, y, width, height);
+  }
+}
+
 function mosaicFor(
   album: WallAlbum,
   lodUrl: (photo: WallPhoto, longestEdge: number) => string,
   palette: MacroMosaicPalette,
+  contactSheetUrl: string | null = null,
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const signature = mosaicSignature(album, lodUrl, palette.key);
+  const signature = mosaicSignature(album, lodUrl, palette.key, contactSheetUrl);
   const cached = mosaicCache.get(album.id);
   if (cached) {
     if (cached.signature === signature) {
@@ -209,11 +238,40 @@ function mosaicFor(
     paintPlaceholder(context, plan, palette);
     for (const cell of plan.cells) {
       const photo = album.photos[cell.photoIndex];
-      if (!photo) continue;
+      if (photo) paintCellBackdrop(context, cell, photo);
+    }
+    if (contactSheetUrl) {
+      // One request for the whole album: blit every cell from the shared sprite.
       const image = new Image();
       image.decoding = 'async';
-      image.onload = () => paintCell(context, cell, image);
-      image.src = lodUrl(photo, MACRO_MOSAIC_LOD);
+      image.onload = () => {
+        const layout = computeContactSheetLayout(album.photos);
+        for (const cell of plan.cells) {
+          const tile = layout.tiles[cell.photoIndex];
+          if (!tile) continue;
+          context.drawImage(
+            image,
+            tile.x,
+            tile.y,
+            tile.width,
+            tile.height,
+            cell.x + 1,
+            cell.y + 1,
+            Math.max(1, cell.width - 2),
+            Math.max(1, cell.height - 2),
+          );
+        }
+      };
+      image.src = contactSheetUrl;
+    } else {
+      for (const cell of plan.cells) {
+        const photo = album.photos[cell.photoIndex];
+        if (!photo) continue;
+        const image = new Image();
+        image.decoding = 'async';
+        image.onload = () => paintCell(context, cell, image);
+        image.src = lodUrl(photo, MACRO_MOSAIC_LOD);
+      }
     }
   }
 
@@ -233,8 +291,9 @@ export function __mosaicForTest(
   album: WallAlbum,
   lodUrl: (photo: WallPhoto, longestEdge: number) => string,
   palette: MacroMosaicPalette,
+  contactSheetUrl: string | null = null,
 ): HTMLCanvasElement | null {
-  return mosaicFor(album, lodUrl, palette);
+  return mosaicFor(album, lodUrl, palette, contactSheetUrl);
 }
 
 /** Test seam: cache insertion order, oldest first. */
@@ -252,17 +311,26 @@ export interface MacroIslandProps {
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
   /** Resolved mosaic colours for the current theme, material and pointer. */
   palette: MacroMosaicPalette;
+  /** Baked album contact-sheet URL; drives one shared Image request when set. */
+  contactSheetUrl?: string | null;
   onSelect: () => void;
 }
 
-export default function MacroIsland({ album, lodUrl, palette, onSelect }: MacroIslandProps) {
+export default function MacroIsland({
+  album,
+  lodUrl,
+  palette,
+  contactSheetUrl = null,
+  onSelect,
+}: MacroIslandProps) {
   const hostRef = useRef<HTMLSpanElement>(null);
+  const sheetUrl = contactSheetUrl ?? null;
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
     const previous = host.firstElementChild as HTMLCanvasElement | null;
-    const canvas = mosaicFor(album, lodUrl, palette);
+    const canvas = mosaicFor(album, lodUrl, palette, sheetUrl);
     if (canvas && canvas.parentElement !== host) host.replaceChildren(canvas);
     // A replaced canvas may still be here (the cache entry already changed).
     flushPendingDisposal(previous);
@@ -271,7 +339,7 @@ export default function MacroIsland({ album, lodUrl, palette, onSelect }: MacroI
       // Deferred evictions of *this* island are safe to zero only once gone.
       flushPendingDisposal(canvas);
     };
-  }, [album, lodUrl, palette]);
+  }, [album, lodUrl, palette, sheetUrl]);
 
   return (
     <button

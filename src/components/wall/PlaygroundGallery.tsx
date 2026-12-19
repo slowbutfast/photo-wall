@@ -18,6 +18,8 @@ export interface PlaygroundGalleryProps {
   albums: readonly WallAlbum[];
   /** Longest-edge LOD URL builder bound to the manifest's CDN base. */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Raw URL resolver for each album's baked contact sheet, or `null`. */
+  contactSheetUrl?: (album: WallAlbum) => string | null;
   theme: PlaygroundTheme;
 }
 

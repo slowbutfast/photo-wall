@@ -56,6 +56,7 @@ function toWallSummary(
       cameraName: record.cameraName,
       dateLabel: record.dateLabel,
       locationLabel: record.locationLabel,
+      contactSheetPath: record.contactSheetPath,
       soundtrack:
         record.youtubeVideoId === null
           ? null

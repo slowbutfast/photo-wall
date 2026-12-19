@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { computeVisibleWorldBounds, visibleIslands } from '../visibleIslands';
+import { computeCullMargin, computeVisibleWorldBounds, visibleIslands } from '../visibleIslands';
 import { CAMERA_FOV_DEG, worldPerPixel } from '@/lib/camera/cameraMath';
 import { computeWallGridPositions } from '@/lib/layout/islandLayout';
 import type { AlbumPlacement } from '@/lib/layout/types';
@@ -68,6 +68,35 @@ describe('computeVisibleWorldBounds', () => {
     const far = computeVisibleWorldBounds({ x: 0, y: 0, z: 20 }, DESKTOP);
     expect(far.width).toBeCloseTo(near.width * 2, 9);
     expect(far.height).toBeCloseTo(near.height * 2, 9);
+  });
+});
+
+describe('computeCullMargin', () => {
+  it('returns 6% of visible world height clamped within [0.4, 1.5]', () => {
+    // z=10 desktop: visible height = 2 * 10 * tan(19deg) ~ 6.886u -> 0.413u.
+    const desktop = { x: 0, y: 0, z: 10 };
+    const visibleHeight = computeVisibleWorldBounds(desktop, DESKTOP).height;
+    expect(computeCullMargin(desktop, DESKTOP)).toBeCloseTo(visibleHeight * 0.06, 12);
+
+    // Very close zoom clamps to the 0.4u floor.
+    expect(computeCullMargin({ x: 0, y: 0, z: 2.4 }, DESKTOP)).toBe(0.4);
+    // Far macro zoom clamps to the 1.5u ceiling.
+    expect(computeCullMargin({ x: 0, y: 0, z: 140 }, DESKTOP)).toBe(1.5);
+  });
+
+  it('keeps off-screen Row 1/Row 2 albums culled at Row-0 Overview', () => {
+    const wall = makeWall(12);
+    const row0Centre = wall[1];
+    const camera = { x: row0Centre.position.x, y: row0Centre.position.y, z: 9 };
+    const margin = computeCullMargin(camera, DESKTOP);
+    const visible = visibleIslands(camera, DESKTOP, wall, margin).map(
+      (entry: AlbumPlacement) => entry.id,
+    );
+
+    expect(visible).toContain(row0Centre.id);
+    // Row 1 and deeper rows (indices 3..11) sit outside the tighter margin.
+    for (const entry of wall.slice(3)) expect(visible).not.toContain(entry.id);
+    expect(margin).toBeLessThan(1.5);
   });
 });
 

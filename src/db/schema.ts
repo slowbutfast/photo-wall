@@ -18,6 +18,8 @@ export const albums = sqliteTable('albums', {
   soundtrackArtist: text('soundtrack_artist'),
   soundtrackTitle: text('soundtrack_title'),
   soundtrackDurationSec: integer('soundtrack_duration_sec'),
+  contactSheetPath: text('contact_sheet_path'),
+  contactSheetHash: text('contact_sheet_hash'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' })
     .notNull()
     .$defaultFn(() => new Date()),

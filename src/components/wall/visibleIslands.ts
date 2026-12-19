@@ -31,6 +31,18 @@ export function computeVisibleWorldBounds(
 }
 
 /**
+ * Cheap viewport-padding margin in world units for DOM island culling.
+ *
+ * Scales with the visible world height (`6%`, clamped to `[0.4, 1.5]` units)
+ * instead of the old fixed 3-unit preload, so below-the-fold rows stay
+ * unmounted at Row-0 Overview while fast pans still get a small preload.
+ */
+export function computeCullMargin(camera: CameraState, viewport: Viewport): number {
+  const visibleHeight = computeVisibleWorldBounds(camera, viewport).height;
+  return Math.min(1.5, Math.max(0.4, visibleHeight * 0.06));
+}
+
+/**
  * Islands whose AABB intersects the visible wall rectangle, in input order.
  * `margin` (world units) pre-loads slightly beyond the edge so a fast pan does
  * not flash empty space; the intersection test itself is inclusive.
