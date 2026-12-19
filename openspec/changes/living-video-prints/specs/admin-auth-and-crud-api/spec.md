@@ -1,0 +1,22 @@
+## ADDED Requirements
+
+### Requirement: Authenticated video upload initialization, local upload, and encoding status sync
+The admin API SHALL provide three endpoints protected by `guardAdminMutation` / `requireAdmin` and `src/proxy.ts`:
+- `POST /api/admin/albums/[id]/videos/init` (`guardAdminMutation`): Accepts lightweight `multipart/form-data` (`< 4.5 MB` Vercel-safe) containing `photoId` (UUIDv7), `poster` (required JPEG `Blob`), `filename`, `contentHash`, `width`, `height`, `durationSec`, `thumbHash`, `dominantColor`, and optional `sortOrder`. Enforces album existence (`404`), non-deleting state (`409 album_deleting`), DB-first idempotency on `photoId` (`200` on identical `(albumId, contentHash)`, `409 photo_id_conflict` on mismatch), and `MAX_PHOTOS_PER_ALBUM` cap (`409 album_photo_limit`). Sanitizes `poster` with `sanitizeImage` and stores it at `/albums/{albumId}/{photoId}-poster.jpg`.
+  - When Bunny Stream is configured (`mode === 'bunny_stream'`), creates a Bunny Stream video, inserts the `photos` row with `mediaType: 'video'`, `videoProvider: 'bunny_stream'`, `videoProviderId: guid`, `storagePath: '/${guid}'`, `posterPath`, `videoStatus: 'processing'`, calls `revalidateTag('wall', { expire: 0 })`, and returns `201` with `{ mode: 'bunny_stream', photo, tus: { endpoint, libraryId, videoId, authorizationSignature, authorizationExpire } }`. If DB insert fails or the album is tombstoned mid-flight, deletes both the poster object and the Bunny Stream video.
+  - When in local mode (`STORAGE_DRIVER=local` and no Bunny Stream), returns `200` with `{ mode: 'local', uploadUrl }` without requiring Bunny Stream credentials.
+  - When `STORAGE_DRIVER=bunny` and Bunny Stream env vars are absent, returns `400 { error: 'video_storage_unconfigured', message }`.
+- `POST /api/admin/albums/[id]/videos/local` (`guardAdminMutation`): Active only in `'local'` video mode (`409` otherwise). Accepts `multipart/form-data` with `file` (video `Blob`), `poster` (JPEG `Blob`), `photoId`, `thumbHash`, `dominantColor`, and `sortOrder`; validates & sanitizes both files via `sanitizeVideo` and `sanitizeImage`; stores `/albums/{albumId}/{photoId}.{ext}` and `/albums/{albumId}/{photoId}-poster.jpg`; inserts the `photos` row with `mediaType: 'video'`, `videoProvider: 'local'`, `videoStatus: 'ready'`; calls `revalidateTag('wall', { expire: 0 })`; and returns `201` with `AdminPhotoDto`.
+- `GET /api/admin/videos/[id]/status` (`requireAdmin`): Queries Bunny Stream for a `'processing'` video row (`404` if missing or not a video). When Bunny reports `status === 4` (finished), updates `videoStatus = 'ready'`, `videoResolutions`, and authoritative `width`, `height`, `aspectRatio`, `durationSec`, and calls `revalidateTag('wall', { expire: 0 })`. When Bunny reports `status === 5` or `6`, marks `videoStatus = 'failed'` and calls `revalidateTag('wall', { expire: 0 })`. Returns `{ photo: AdminPhotoDto, encodeProgress }`.
+
+#### Scenario: Bunny Stream init stores sanitized poster, returns signed TUS headers, and never leaks API key
+- **WHEN** an authenticated curator posts valid poster + video metadata to `POST /api/admin/albums/[id]/videos/init` with Bunny Stream configured
+- **THEN** the route SHALL store the sanitized poster JPEG, create the Bunny Stream placeholder video, insert a `videoStatus: 'processing'` row, return `201` with `tus.authorizationSignature`, `tus.authorizationExpire`, `tus.libraryId`, `tus.videoId`, and `tus.endpoint`, and the response body SHALL NOT contain `BUNNY_STREAM_API_KEY`
+
+#### Scenario: Video status poll promotes finished Bunny Stream video to ready and revalidates wall cache
+- **WHEN** `GET /api/admin/videos/[id]/status` queries Bunny Stream and receives `status: 4`, `availableResolutions: '360p,480p,720p,1080p'`, `width: 1920`, `height: 1080`, `length: 6.4`
+- **THEN** the server SHALL persist `videoStatus = 'ready'`, `videoResolutions = '360,480,720,1080'`, `width = 1920`, `height = 1080`, `durationSec = 6.4`, call `revalidateTag('wall', { expire: 0 })`, and return the updated `AdminPhotoDto`
+
+#### Scenario: Local video upload sanitizes video and poster and becomes immediately ready
+- **WHEN** an authenticated curator uploads a valid MP4 and JPEG poster to `POST /api/admin/albums/[id]/videos/local` in local mode
+- **THEN** the route SHALL sanitize both payloads, store the video and poster, insert a `videoStatus: 'ready'` row with `videoProvider: 'local'`, revalidate `'wall'`, and return `201`
