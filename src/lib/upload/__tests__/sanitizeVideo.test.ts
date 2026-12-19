@@ -161,6 +161,23 @@ describe('sanitizeVideo', () => {
       expect((error as VideoValidationError).status).toBe(415);
     }
 
+    // AVIF/HEIC listing isom/iso2 as compatible brands must still be rejected.
+    const avifWithIsom = box('ftyp', concat([ascii('avif'), u32be(0), ascii('mif1'), ascii('isom')]));
+    try {
+      sanitizeVideo(avifWithIsom);
+      expect.unreachable('should reject AVIF with compatible isom brand');
+    } catch (error) {
+      expect((error as VideoValidationError).status).toBe(415);
+    }
+
+    const heicWithIso2 = box('ftyp', concat([ascii('heic'), u32be(0), ascii('mif1'), ascii('iso2')]));
+    try {
+      sanitizeVideo(heicWithIso2);
+      expect.unreachable('should reject HEIC with compatible iso2 brand');
+    } catch (error) {
+      expect((error as VideoValidationError).status).toBe(415);
+    }
+
     try {
       sanitizeVideo(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]));
       expect.unreachable('should reject JPEG');

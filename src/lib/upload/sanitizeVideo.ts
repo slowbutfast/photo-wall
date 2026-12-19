@@ -141,8 +141,8 @@ function detectIsoBrand(bytes: Uint8Array): { contentType: SupportedVideoContent
   }
   const allBrands = [majorBrand, ...compatible];
 
-  // Reject pure AVIF/HEIC image containers immediately.
-  if (REJECTED_IMAGE_BRANDS.has(majorBrand) && !compatible.some((b) => MP4_VIDEO_BRANDS.has(b))) {
+  // Reject AVIF/HEIC image containers immediately, even when compatible brands include isom/iso2.
+  if (REJECTED_IMAGE_BRANDS.has(majorBrand)) {
     return null;
   }
   if (!allBrands.some((brand) => MP4_VIDEO_BRANDS.has(brand))) {

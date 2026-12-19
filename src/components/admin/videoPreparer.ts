@@ -60,7 +60,7 @@ export type VideoInitResponse =
   | {
       mode: 'bunny_stream';
       photo: AdminPhotoDto;
-      tus: {
+      tus?: {
         endpoint: string;
         libraryId: string;
         videoId: string;
@@ -77,7 +77,7 @@ export interface VideoUploadAdapters {
   initRequest(form: FormData, albumId: string, signal: AbortSignal): Promise<VideoInitResponse>;
   tusUpload(
     file: File,
-    tusInfo: Extract<VideoInitResponse, { mode: 'bunny_stream' }>['tus'],
+    tusInfo: NonNullable<Extract<VideoInitResponse, { mode: 'bunny_stream' }>['tus']>,
     onProgress: (fraction: number) => void,
     signal: AbortSignal,
   ): Promise<void>;
@@ -227,7 +227,7 @@ const DEFAULT_PREPARER_ADAPTERS: VideoPreparerAdapters = {
           } catch {
             finish();
           }
-        } else {
+        } else if (video.readyState >= 2) {
           finish();
         }
       };
@@ -472,6 +472,10 @@ export async function uploadPreparedVideo(options: {
   onProgress(0.15);
 
   if (init.mode === 'bunny_stream') {
+    if (!init.tus) {
+      onProgress(1);
+      return { photo: init.photo, needsEncodingPoll: init.photo.videoStatus !== 'ready' };
+    }
     await adapters.tusUpload(
       file,
       init.tus,

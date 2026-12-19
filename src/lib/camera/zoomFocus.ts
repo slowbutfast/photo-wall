@@ -251,7 +251,10 @@ export function resolveZoomFocusTransition({
       }
     }
 
-    if (current.viewMode === 'overview') {
+    if (
+      current.viewMode === 'overview' ||
+      (current.viewMode === 'album' && candidateAlbum.id !== current.albumId)
+    ) {
       const albumFitZ = computeAlbumFitZ(candidateAlbum, viewport);
       if (camera.z <= albumFitZ * ALBUM_ENTER_Z_RATIO) {
         return { viewMode: 'album', albumId: candidateAlbum.id, photoId: null };

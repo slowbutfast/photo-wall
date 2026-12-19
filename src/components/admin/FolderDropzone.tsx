@@ -508,6 +508,7 @@ export default function FolderDropzone({ onWallChanged }: FolderDropzoneProps = 
                   progress: 1,
                   error: null,
                 }));
+                void notifyWallChanged();
               } else if (updated.videoStatus === 'failed') {
                 updateFile(albumId, current.key, (file) => ({
                   ...file,

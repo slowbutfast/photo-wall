@@ -361,6 +361,161 @@ describe('Bunny Stream init, status sync, rollback, and tombstone deletion', () 
     expect(deleteObjectSpy).toHaveBeenCalledWith(`/albums/${albumId}/${photoId}-poster.jpg`);
   });
 
+  it('returns fresh TUS credentials on idempotent retry of a non-ready Bunny Stream upload', async () => {
+    const bunny = mockBunny();
+    const cookie = await loginCookie();
+    const albumId = await createAlbum(cookie);
+    const photoId = uuidv7();
+
+    const makeForm = () => {
+      const form = new FormData();
+      form.set('photoId', photoId);
+      form.set('filename', 'clip.mp4');
+      form.set('contentHash', 'hash-retry');
+      form.set('width', '1280');
+      form.set('height', '720');
+      form.set('poster', new File([toBlobPart(buildPosterJpeg())], 'poster.jpg', { type: 'image/jpeg' }));
+      return form;
+    };
+
+    const firstRes = await initVideoRoute(
+      new Request(url(`/api/admin/albums/${albumId}/videos/init`), {
+        method: 'POST',
+        headers: { cookie },
+        body: makeForm(),
+      }),
+      { params: Promise.resolve({ id: albumId }) },
+    );
+    expect(firstRes.status).toBe(201);
+    expect(bunny.createVideo).toHaveBeenCalledTimes(1);
+
+    const retryRes = await initVideoRoute(
+      new Request(url(`/api/admin/albums/${albumId}/videos/init`), {
+        method: 'POST',
+        headers: { cookie },
+        body: makeForm(),
+      }),
+      { params: Promise.resolve({ id: albumId }) },
+    );
+    expect(retryRes.status).toBe(200);
+    expect(bunny.createVideo).toHaveBeenCalledTimes(1);
+    const retryBody = (await retryRes.json()) as {
+      mode: string;
+      photo: { id: string; videoStatus: string };
+      tus?: { endpoint: string; libraryId: string; videoId: string; authorizationSignature: string };
+    };
+    expect(retryBody.mode).toBe('bunny_stream');
+    expect(retryBody.photo.id).toBe(photoId);
+    expect(retryBody.tus).toBeDefined();
+    expect(retryBody.tus?.videoId).toBe('bunny-guid-1');
+    expect(retryBody.tus?.authorizationSignature).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('preserves winner poster and returns winner TUS credentials on concurrent duplicate race', async () => {
+    const bunny = mockBunny();
+    const cookie = await loginCookie();
+    const albumId = await createAlbum(cookie);
+    const photoId = uuidv7();
+    const posterPath = `/albums/${albumId}/${photoId}-poster.jpg`;
+
+    const makeForm = () => {
+      const form = new FormData();
+      form.set('photoId', photoId);
+      form.set('filename', 'clip.mp4');
+      form.set('contentHash', 'hash-race');
+      form.set('width', '1280');
+      form.set('height', '720');
+      form.set('poster', new File([toBlobPart(buildPosterJpeg())], 'poster.jpg', { type: 'image/jpeg' }));
+      return form;
+    };
+
+    // First request succeeds and inserts the winner row with bunny-guid-1.
+    const firstRes = await initVideoRoute(
+      new Request(url(`/api/admin/albums/${albumId}/videos/init`), {
+        method: 'POST',
+        headers: { cookie },
+        body: makeForm(),
+      }),
+      { params: Promise.resolve({ id: albumId }) },
+    );
+    expect(firstRes.status).toBe(201);
+
+    // Simulate concurrent second request: misses initial getPhoto, creates loser video bunny-guid-2,
+    // fails insertPhoto, then reads the winner row.
+    const repository = await import('@/db/repository');
+    const realGetPhoto = repository.getPhoto;
+    let getPhotoCalls = 0;
+    const getPhotoSpy = vi.spyOn(repository, 'getPhoto').mockImplementation(async (id) => {
+      getPhotoCalls += 1;
+      if (getPhotoCalls === 1) return null;
+      return realGetPhoto(id);
+    });
+    const insertPhotoSpy = vi.spyOn(repository, 'insertPhoto').mockRejectedValueOnce(new Error('UNIQUE constraint'));
+    bunny.createVideo.mockResolvedValueOnce({ guid: 'bunny-guid-loser' });
+    const deleteObjectSpy = vi.spyOn(storage, 'deleteObject');
+
+    try {
+      const raceRes = await initVideoRoute(
+        new Request(url(`/api/admin/albums/${albumId}/videos/init`), {
+          method: 'POST',
+          headers: { cookie },
+          body: makeForm(),
+        }),
+        { params: Promise.resolve({ id: albumId }) },
+      );
+      expect(raceRes.status).toBe(200);
+      expect(bunny.deleteVideo).toHaveBeenCalledWith('bunny-guid-loser');
+      expect(bunny.deleteVideo).not.toHaveBeenCalledWith('bunny-guid-1');
+      expect(deleteObjectSpy).not.toHaveBeenCalledWith(posterPath);
+      const raceBody = (await raceRes.json()) as {
+        mode: string;
+        tus?: { videoId: string; authorizationSignature: string };
+      };
+      expect(raceBody.mode).toBe('bunny_stream');
+      expect(raceBody.tus?.videoId).toBe('bunny-guid-1');
+      expect(raceBody.tus?.authorizationSignature).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      getPhotoSpy.mockRestore();
+      insertPhotoSpy.mockRestore();
+      deleteObjectSpy.mockRestore();
+    }
+  });
+
+  it('album tombstone purge throws instead of orphaning Bunny Stream videos when client is null', async () => {
+    mockBunny();
+    const cookie = await loginCookie();
+    const albumId = await createAlbum(cookie);
+    const photoId = uuidv7();
+
+    const form = new FormData();
+    form.set('photoId', photoId);
+    form.set('filename', 'clip.mp4');
+    form.set('contentHash', 'hash-orphan');
+    form.set('width', '1280');
+    form.set('height', '720');
+    form.set('poster', new File([toBlobPart(buildPosterJpeg())], 'poster.jpg', { type: 'image/jpeg' }));
+
+    const initRes = await initVideoRoute(
+      new Request(url(`/api/admin/albums/${albumId}/videos/init`), {
+        method: 'POST',
+        headers: { cookie },
+        body: form,
+      }),
+      { params: Promise.resolve({ id: albumId }) },
+    );
+    expect(initRes.status).toBe(201);
+
+    // Temporarily clear Bunny Stream credentials and attempt purge.
+    resetBunnyStreamClientForTesting();
+    vi.stubEnv('BUNNY_STREAM_LIBRARY_ID', '');
+    vi.stubEnv('BUNNY_STREAM_API_KEY', '');
+    vi.stubEnv('BUNNY_STREAM_CDN_HOST', '');
+
+    const { purgeAlbumTombstone } = await import('@/lib/storage/deletions');
+    await expect(purgeAlbumTombstone(albumId)).rejects.toThrow(/Bunny Stream client/i);
+    expect(await getPhoto(photoId)).not.toBeNull();
+  });
+
   it('rejects unconfigured video storage when STORAGE_DRIVER=bunny without BUNNY_STREAM_*', async () => {
     vi.stubEnv('STORAGE_DRIVER', 'bunny');
     const cookie = await loginCookie();

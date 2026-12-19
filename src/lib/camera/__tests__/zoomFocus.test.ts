@@ -276,4 +276,21 @@ describe('resolveZoomFocusTransition', () => {
       }),
     ).toEqual({ viewMode: 'album', albumId: 'a1', photoId: null });
   });
+
+  it('switches focused album when zooming in over a neighboring album before print depth', () => {
+    const albumA = makeAlbum('a1', -10, 0, 6, 3);
+    const albumB = makeAlbum('a2', 10, 0, 6, 3);
+    const albumBFitZ = computeAlbumFitZ(albumB, DESKTOP);
+
+    expect(
+      resolveZoomFocusTransition({
+        direction: 'in',
+        camera: { x: albumB.position.x, y: albumB.position.y, z: albumBFitZ * 1.1 },
+        anchorWorld: albumB.position,
+        viewport: DESKTOP,
+        albums: [albumA, albumB],
+        current: { viewMode: 'album', albumId: 'a1', photoId: null },
+      }),
+    ).toEqual({ viewMode: 'album', albumId: 'a2', photoId: null });
+  });
 });

@@ -192,4 +192,52 @@ describe('uploadPreparedVideo', () => {
     expect(localUpload).toHaveBeenCalledTimes(1);
     expect(tusUpload).not.toHaveBeenCalled();
   });
+
+  it('skips tusUpload when init returns mode=bunny_stream without tus (already uploaded)', async () => {
+    const tusUpload = vi.fn(async () => undefined);
+    const localUpload = vi.fn();
+    const readyDto = {
+      id: 'p3',
+      albumId: 'a1',
+      status: 'active' as const,
+      storagePath: '/guid-3',
+      posterPath: '/albums/a1/p3-poster.jpg',
+      mediaType: 'video' as const,
+      videoProvider: 'bunny_stream' as const,
+      videoStatus: 'ready' as const,
+      videoResolutions: [720],
+      durationSec: 4,
+      width: 1280,
+      height: 720,
+      aspectRatio: 16 / 9,
+      dominantColor: '#112233',
+      thumbHash: 'th',
+      sortOrder: 0,
+      title: null,
+      caption: null,
+      createdAt: new Date().toISOString(),
+    };
+
+    const result = await uploadPreparedVideo({
+      albumId: 'a1',
+      photoId: 'p3',
+      file: new File([new Uint8Array(64)], 'clip.mp4', { type: 'video/mp4' }),
+      prepared,
+      onProgress: () => {},
+      signal: new AbortController().signal,
+      adapters: {
+        initRequest: async () => ({
+          mode: 'bunny_stream',
+          photo: readyDto,
+        }),
+        tusUpload,
+        localUpload: localUpload as unknown as NonNullable<Parameters<typeof uploadPreparedVideo>[0]['adapters']>['localUpload'],
+      },
+    });
+
+    expect(tusUpload).not.toHaveBeenCalled();
+    expect(localUpload).not.toHaveBeenCalled();
+    expect(result.photo).toBe(readyDto);
+    expect(result.needsEncodingPoll).toBe(false);
+  });
 });

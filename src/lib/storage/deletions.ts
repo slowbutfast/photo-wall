@@ -20,7 +20,10 @@ export async function purgeAlbumTombstone(albumId: string): Promise<void> {
   const bunnyStream = getBunnyStreamClient();
   const albumPhotos = await listPhotosForAlbum(albumId);
   for (const photo of albumPhotos) {
-    if (photo.videoProvider === 'bunny_stream' && photo.videoProviderId && bunnyStream) {
+    if (photo.videoProvider === 'bunny_stream' && photo.videoProviderId) {
+      if (!bunnyStream) {
+        throw new Error('Bunny Stream client is not configured to delete video tombstone');
+      }
       await bunnyStream.deleteVideo(photo.videoProviderId);
     }
   }

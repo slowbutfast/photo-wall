@@ -1004,7 +1004,7 @@ export default function GalleryCanvas({
           : null;
       const prevScale = safariGestureScaleRef.current;
       if (scaleVal === null || prevScale === null || prevScale <= 0) return;
-      const factor = scaleVal / prevScale;
+      const factor = Math.min(2.0, Math.max(0.5, scaleVal / prevScale));
       safariGestureScaleRef.current = scaleVal;
       if (!Number.isFinite(factor) || Math.abs(factor - 1) < 1e-4) return;
       const rect = element.getBoundingClientRect();

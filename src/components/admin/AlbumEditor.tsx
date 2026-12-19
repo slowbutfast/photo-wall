@@ -445,14 +445,20 @@ export default function AlbumEditor({
         }
         const photoId = uuidv7();
         const controller = new AbortController();
-        const result = await uploadPreparedVideo({
-          albumId: album.id,
-          photoId,
-          file,
-          prepared: preparedVideo,
-          onProgress: () => {},
-          signal: controller.signal,
-        });
+        let result;
+        try {
+          result = await uploadPreparedVideo({
+            albumId: album.id,
+            photoId,
+            file,
+            prepared: preparedVideo,
+            onProgress: () => {},
+            signal: controller.signal,
+          });
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : 'Upload failed (network error).');
+          return;
+        }
         setPhotos((current) => [...current, result.photo]);
         setSavedPhotoIds((current) => [...current, result.photo.id]);
         setNotice(

@@ -27,7 +27,6 @@ import type { GyroPermissionRequester, GyroSubscribe } from './useGyroTilt';
 import {
   consumePlaybackTime,
   getVideoPlaybackRegistry,
-  savePlaybackTime,
 } from './videoPlaybackRegistry';
 import { PRINT_FOCUS_LOD_WIDTH, type ZoomTier } from './zoomTier';
 
@@ -142,7 +141,6 @@ export default function FramedPrint({
       observer?.disconnect();
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
       video.removeEventListener('loadeddata', onLoadedData);
-      savePlaybackTime(photo.id, video.currentTime);
       video.classList.remove('is-ready');
       registry.unregister(photo.id);
     };

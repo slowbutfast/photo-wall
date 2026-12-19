@@ -38,6 +38,31 @@ function optionalPositiveNumber(value: FormDataEntryValue | null): number | null
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function buildTusCredentials(videoId: string): {
+  endpoint: string;
+  libraryId: string;
+  videoId: string;
+  authorizationSignature: string;
+  authorizationExpire: number;
+} | null {
+  const libraryId = process.env.BUNNY_STREAM_LIBRARY_ID?.trim();
+  const apiKey = process.env.BUNNY_STREAM_API_KEY?.trim();
+  if (!libraryId || !apiKey) return null;
+  const expiresAtSec = Math.floor(Date.now() / 1000) + TUS_TTL_SEC;
+  return {
+    endpoint: BUNNY_STREAM_TUS_ENDPOINT,
+    libraryId,
+    videoId,
+    authorizationSignature: signTusUpload({
+      libraryId,
+      apiKey,
+      videoId,
+      expiresAtSec,
+    }),
+    authorizationExpire: expiresAtSec,
+  };
+}
+
 /**
  * Lightweight Vercel-safe (`< 4.5 MB`) video upload initializer.
  *
@@ -80,6 +105,27 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   if (existing) {
     if (existing.albumId !== albumId || existing.contentHash !== contentHash) {
       return jsonResponse({ error: 'photo_id_conflict' }, 409);
+    }
+    if (
+      existing.videoProvider === 'bunny_stream' &&
+      existing.videoProviderId &&
+      existing.videoStatus !== 'ready'
+    ) {
+      const tus = buildTusCredentials(existing.videoProviderId);
+      if (!tus) {
+        return jsonResponse(
+          {
+            error: 'video_storage_unconfigured',
+            message: 'Bunny Stream credentials are incomplete.',
+          },
+          400,
+        );
+      }
+      return jsonResponse({
+        mode: 'bunny_stream',
+        photo: toAdminPhotoDto(existing),
+        tus,
+      });
     }
     return jsonResponse({ mode: existing.videoProvider ?? 'local', photo: toAdminPhotoDto(existing) });
   }
@@ -210,11 +256,27 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   } catch {
     const winner = await getPhoto(photoId);
     if (winner && winner.albumId === albumId && winner.contentHash === contentHash) {
-      await Promise.allSettled([
-        storage.deleteObject(posterPath),
-        bunnyStream.deleteVideo(videoGuid),
-      ]);
-      return jsonResponse({ mode: 'bunny_stream', photo: toAdminPhotoDto(winner) });
+      const cleanups: Promise<unknown>[] = [bunnyStream.deleteVideo(videoGuid)];
+      if (winner.posterPath !== posterPath) {
+        cleanups.push(storage.deleteObject(posterPath));
+      }
+      await Promise.allSettled(cleanups);
+      if (
+        winner.videoProvider === 'bunny_stream' &&
+        winner.videoProviderId &&
+        winner.videoStatus !== 'ready'
+      ) {
+        const tus = buildTusCredentials(winner.videoProviderId);
+        return jsonResponse({
+          mode: 'bunny_stream',
+          photo: toAdminPhotoDto(winner),
+          ...(tus ? { tus } : {}),
+        });
+      }
+      return jsonResponse({
+        mode: winner.videoProvider ?? 'local',
+        photo: toAdminPhotoDto(winner),
+      });
     }
     await Promise.allSettled([
       storage.deleteObject(posterPath),
@@ -223,26 +285,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     return jsonResponse({ error: 'database_write_failed' }, 500);
   }
 
-  const expiresAtSec = Math.floor(Date.now() / 1000) + TUS_TTL_SEC;
-  const authorizationSignature = signTusUpload({
-    libraryId,
-    apiKey,
-    videoId: videoGuid,
-    expiresAtSec,
-  });
+  const tus = buildTusCredentials(videoGuid)!;
 
   revalidateTag('wall', { expire: 0 });
   return jsonResponse(
     {
       mode: 'bunny_stream',
       photo: toAdminPhotoDto(created),
-      tus: {
-        endpoint: BUNNY_STREAM_TUS_ENDPOINT,
-        libraryId,
-        videoId: videoGuid,
-        authorizationSignature,
-        authorizationExpire: expiresAtSec,
-      },
+      tus,
     },
     201,
   );
