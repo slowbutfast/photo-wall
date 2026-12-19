@@ -680,3 +680,52 @@ describe('readCaptureBytes', () => {
     expect(readCaptureTime(await readCaptureBytes(spy.file))).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// ISO BMFF (MP4/MOV/M4V) creation_time ordering
+// ---------------------------------------------------------------------------
+
+function buildMp4WithCreationTime(isoUtc: string, options: { moovAtTail?: boolean; padBytes?: number } = {}): Uint8Array {
+  const mp4EpochMs = Date.UTC(1904, 0, 1, 0, 0, 0);
+  const seconds = Math.floor((Date.parse(isoUtc) - mp4EpochMs) / 1000);
+  const box = (type: string, payload: Uint8Array) => {
+    const out = new Uint8Array(8 + payload.length);
+    putUint32BE(out, 0, out.length);
+    out.set(asciiBytes(type, false), 4);
+    out.set(payload, 8);
+    return out;
+  };
+  const ftyp = box('ftyp', concat([asciiBytes('mp42', false), uint32Bytes(0, 'MM'), asciiBytes('isom', false)]));
+  const mvhdPayload = new Uint8Array(100);
+  putUint32BE(mvhdPayload, 4, seconds);
+  const moov = box('moov', box('mvhd', mvhdPayload));
+  const mdat = box('mdat', new Uint8Array(options.padBytes ?? 16));
+  return options.moovAtTail ? concat([ftyp, mdat, moov]) : concat([ftyp, moov, mdat]);
+}
+
+describe('MP4/MOV creation_time capture ordering', () => {
+  it('reads UTC creation_time from moov -> mvhd and sorts mixed with EXIF JPEGs', async () => {
+    const mp4 = buildMp4WithCreationTime('2025-10-05T12:30:00Z');
+    expect(readCaptureTime(mp4)).toEqual({ key: '20251005123000', subSec: 0 });
+
+    const items: TestItem[] = [
+      dated('late.jpg', '2025:10:05 18:00:00'),
+      { name: 'middle.mp4', bytes: mp4 },
+      dated('early.jpg', '2025:10:05 09:00:00'),
+    ];
+    const ordered = await orderByCaptureTime(items, readItem);
+    expect(ordered.map((item) => item.name)).toEqual(['early.jpg', 'middle.mp4', 'late.jpg']);
+  });
+
+  it('finds trailing moov via tail slice without reading the full video file', async () => {
+    const mp4 = buildMp4WithCreationTime('2025-10-05T12:30:00Z', {
+      moovAtTail: true,
+      padBytes: 400 * 1024,
+    });
+    const spy = spyFile('clip.mp4', mp4);
+    const bytes = await readCaptureBytes(spy.file);
+
+    expect(spy.state.fullReads).toBe(0);
+    expect(readCaptureTime(bytes)).toEqual({ key: '20251005123000', subSec: 0 });
+  });
+});

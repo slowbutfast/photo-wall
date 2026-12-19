@@ -61,6 +61,9 @@ function clockAfter(
 /** Gallery navigation state (`overview` = macro tier, `album`, `print`). */
 export type ViewMode = 'overview' | 'album' | 'print';
 
+/** Distinguishes click/keyboard flights from continuous non-yanking zoom sync. */
+export type FocusSource = 'explicit' | 'zoom';
+
 export interface WallStoreState {
   wall: WallSummary;
   /** SSR-computed solar mood, used as the baseline. */
@@ -74,6 +77,7 @@ export interface WallStoreState {
   manualMood: Mood | null;
 
   viewMode: ViewMode;
+  focusSource: FocusSource;
   overviewNonce: number;
   focusedAlbumId: string | null;
   focusedPhotoId: string | null;
@@ -113,6 +117,12 @@ export interface WallStoreState {
   goOverview: () => void;
   returnOneLevel: () => void;
   stepPhoto: (delta: number) => void;
+  /** Synchronize logical focus from continuous zoom/pan without triggering `flyTo`. */
+  syncFocusFromZoom: (target: {
+    viewMode: ViewMode;
+    albumId: string | null;
+    photoId: string | null;
+  }) => void;
 
   setHover: (albumId: string | null, photoId: string | null) => void;
 
@@ -147,6 +157,7 @@ export const useWallStore = create<WallStoreState>((set, get) => ({
   manualMood: null,
 
   viewMode: 'overview',
+  focusSource: 'explicit',
   overviewNonce: 0,
   focusedAlbumId: null,
   focusedPhotoId: null,
@@ -166,6 +177,7 @@ export const useWallStore = create<WallStoreState>((set, get) => ({
     set({
       wall,
       viewMode: 'overview',
+      focusSource: 'explicit',
       focusedAlbumId: null,
       focusedPhotoId: null,
       hoveredAlbumId: null,
@@ -200,6 +212,7 @@ export const useWallStore = create<WallStoreState>((set, get) => ({
     const soundtrack = soundtrackReducer(state.soundtrack, { type: 'enter-album', albumId });
     set({
       viewMode: 'album',
+      focusSource: 'explicit',
       focusedAlbumId: albumId,
       focusedPhotoId: null,
       hoveredPhotoId: null,
@@ -215,6 +228,7 @@ export const useWallStore = create<WallStoreState>((set, get) => ({
     const soundtrack = soundtrackReducer(state.soundtrack, { type: 'focus-print', albumId });
     set({
       viewMode: 'print',
+      focusSource: 'explicit',
       focusedAlbumId: albumId,
       focusedPhotoId: photoId,
       soundtrack,
@@ -227,12 +241,71 @@ export const useWallStore = create<WallStoreState>((set, get) => ({
     const soundtrack = soundtrackReducer(state.soundtrack, { type: 'enter-overview' });
     set({
       viewMode: 'overview',
+      focusSource: 'explicit',
       overviewNonce: state.overviewNonce + 1,
       focusedAlbumId: null,
       focusedPhotoId: null,
       soundtrack,
       soundtrackClock: clockAfter(state.soundtrack, soundtrack, state.soundtrackClock),
     });
+  },
+
+  syncFocusFromZoom: (target) => {
+    const state = get();
+    if (
+      state.viewMode === target.viewMode &&
+      state.focusedAlbumId === target.albumId &&
+      state.focusedPhotoId === target.photoId
+    ) {
+      return;
+    }
+
+    if (target.viewMode === 'overview') {
+      const soundtrack = soundtrackReducer(state.soundtrack, { type: 'enter-overview' });
+      set({
+        viewMode: 'overview',
+        focusSource: 'zoom',
+        focusedAlbumId: null,
+        focusedPhotoId: null,
+        soundtrack,
+        soundtrackClock: clockAfter(state.soundtrack, soundtrack, state.soundtrackClock),
+      });
+      return;
+    }
+
+    if (target.viewMode === 'album' && target.albumId) {
+      if (!state.wall.albums.some((album) => album.id === target.albumId)) return;
+      const soundtrack = soundtrackReducer(state.soundtrack, {
+        type: 'enter-album',
+        albumId: target.albumId,
+      });
+      set({
+        viewMode: 'album',
+        focusSource: 'zoom',
+        focusedAlbumId: target.albumId,
+        focusedPhotoId: null,
+        soundtrack,
+        soundtrackClock: clockAfter(state.soundtrack, soundtrack, state.soundtrackClock),
+      });
+      return;
+    }
+
+    if (target.viewMode === 'print' && target.albumId && target.photoId) {
+      const album = state.wall.albums.find((candidate) => candidate.id === target.albumId);
+      if (!album || !album.photos.some((photo) => photo.id === target.photoId)) return;
+      const soundtrack = soundtrackReducer(state.soundtrack, {
+        type: 'focus-print',
+        albumId: target.albumId,
+      });
+      set({
+        viewMode: 'print',
+        focusSource: 'zoom',
+        focusedAlbumId: target.albumId,
+        focusedPhotoId: target.photoId,
+        soundtrack,
+        soundtrackClock: clockAfter(state.soundtrack, soundtrack, state.soundtrackClock),
+      });
+    }
   },
 
   returnOneLevel: () => {

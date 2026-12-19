@@ -18,6 +18,8 @@ export interface PlaygroundGalleryProps {
   albums: readonly WallAlbum[];
   /** Longest-edge LOD URL builder bound to the manifest's CDN base. */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Optional progressive video URL builder for ready living video prints. */
+  videoUrl?: (photo: WallPhoto, tier: 'album' | 'print') => string | null;
   theme: PlaygroundTheme;
 }
 

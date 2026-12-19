@@ -7,14 +7,21 @@ import { buildContentSecurityPolicy, cdnOriginFrom } from './src/lib/security/cs
 // Evaluated at build time: a CDN host change needs a redeploy. The origin
 // follows the same precedence as `getCdnBase()` (custom hostname first).
 const cdnOrigin = cdnOriginFrom(process.env.CDN_BASE_URL || process.env.BUNNY_PULL_ZONE_URL);
+const videoCdnOrigin = cdnOriginFrom(process.env.BUNNY_STREAM_CDN_HOST);
 const isDev = process.env.NODE_ENV !== 'production';
 
 /** Shared hardening headers; the CSP differs between public and Studio. */
-function securityHeaders(allowYoutubeApi: boolean) {
+function securityHeaders(isStudio: boolean) {
   return [
     {
       key: 'Content-Security-Policy',
-      value: buildContentSecurityPolicy({ cdnOrigin, isDev, allowYoutubeApi }),
+      value: buildContentSecurityPolicy({
+        cdnOrigin,
+        videoCdnOrigin,
+        isDev,
+        allowYoutubeApi: isStudio,
+        allowBunnyStreamUpload: isStudio,
+      }),
     },
     { key: 'X-Frame-Options', value: 'DENY' },
     { key: 'X-Content-Type-Options', value: 'nosniff' },

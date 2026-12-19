@@ -24,6 +24,10 @@ import { useWallStore } from '@/store/useWallStore';
 import type { TiltVector } from './gyroTilt';
 import { prefetchPrintImage } from './printImagePrefetch';
 import type { GyroPermissionRequester, GyroSubscribe } from './useGyroTilt';
+import {
+  consumePlaybackTime,
+  getVideoPlaybackRegistry,
+} from './videoPlaybackRegistry';
 import { PRINT_FOCUS_LOD_WIDTH, type ZoomTier } from './zoomTier';
 
 export interface FramedPrintProps {
@@ -34,6 +38,8 @@ export interface FramedPrintProps {
   /** Frame box in island-local CSS pixels. */
   frameSize: { width: number; height: number };
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Optional progressive video URL builder for ready living video prints. */
+  videoUrl?: (photo: WallPhoto, tier: 'album' | 'print') => string | null;
   lodWidth: number;
   tier: ZoomTier;
   scale: number;
@@ -62,6 +68,7 @@ export default function FramedPrint({
   index,
   frameSize,
   lodUrl,
+  videoUrl,
   lodWidth,
   tier,
   scale,
@@ -77,6 +84,67 @@ export default function FramedPrint({
   const frameRef = useRef<HTMLButtonElement>(null);
   // Stable store action: reading it never re-renders the print.
   const toggleGlare = useWallStore((store) => store.toggleGlare);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const albumVideoSrc =
+    photo.mediaType === 'video' && tier === 'album' && !focused
+      ? (videoUrl?.(photo, 'album') ?? null)
+      : null;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const frame = frameRef.current;
+    if (!albumVideoSrc || !video || !frame) return undefined;
+
+    const registry = getVideoPlaybackRegistry();
+    const computePriority = () => {
+      const rect = frame.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2 - window.innerWidth / 2;
+      const cy = rect.top + rect.height / 2 - window.innerHeight / 2;
+      const dist = Math.hypot(cx, cy);
+      return albumFocused ? dist * 0.25 : dist + 1000;
+    };
+
+    const onLoadedMetadata = () => {
+      const saved = consumePlaybackTime(photo.id);
+      if (saved !== null && Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = saved % video.duration;
+      }
+    };
+    const onLoadedData = () => {
+      video.classList.add('is-ready');
+      registry.reconcile();
+    };
+
+    if (video.readyState >= 2) video.classList.add('is-ready');
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+    video.addEventListener('loadeddata', onLoadedData);
+
+    registry.register(photo.id, video, { visible: true, priority: computePriority() });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          registry.update(photo.id, {
+            visible: entry.isIntersecting,
+            priority: computePriority(),
+          });
+        },
+        { rootMargin: '120px' },
+      );
+      observer.observe(frame);
+    }
+
+    return () => {
+      observer?.disconnect();
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('loadeddata', onLoadedData);
+      video.classList.remove('is-ready');
+      registry.unregister(photo.id);
+    };
+  }, [albumVideoSrc, albumFocused, photo.id]);
 
   /** Undo every gyro-written inline style so CSS and the mouse path own them again. */
   const resetGyroStyles = useCallback(() => {
@@ -248,6 +316,21 @@ export default function FramedPrint({
             decoding="async"
             draggable={false}
           />
+          {albumVideoSrc ? (
+            <video
+              ref={videoRef}
+              className="photo-video"
+              src={albumVideoSrc}
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              disablePictureInPicture
+              disableRemotePlayback
+              aria-hidden="true"
+              tabIndex={-1}
+            />
+          ) : null}
           <span className="photo-paper-grain" />
           <span className="photo-sheen" />
         </span>

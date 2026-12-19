@@ -40,3 +40,66 @@ export function buildLodUrl(
 export function buildRawUrl(cdnBase: string, storagePath: string): string {
   return `${normalizeCdnBase(cdnBase)}${normalizePath(storagePath)}`;
 }
+
+/** Poster storage path for videos, falling back to `storagePath` for still photos. */
+export function resolvePosterStoragePath(photo: {
+  mediaType?: 'image' | 'video';
+  storagePath: string;
+  posterPath?: string | null;
+}): string {
+  if (photo.mediaType === 'video' && photo.posterPath) return photo.posterPath;
+  return photo.storagePath;
+}
+
+/**
+ * Select the best Bunny Stream MP4 fallback height for a render tier.
+ * - `'album'`: prefers `480`, else `360`, else smallest `>= 360`, else largest available.
+ * - `'print'`: picks the largest available `<= 1080`, else largest available.
+ */
+export function selectVideoResolution(
+  available: readonly number[] | undefined,
+  tier: 'album' | 'print',
+): number | null {
+  if (!available || available.length === 0) return null;
+  const sorted = [...new Set(available.filter((n) => Number.isFinite(n) && n > 0))].sort(
+    (a, b) => a - b,
+  );
+  if (sorted.length === 0) return null;
+
+  if (tier === 'album') {
+    if (sorted.includes(480)) return 480;
+    if (sorted.includes(360)) return 360;
+    const atLeast360 = sorted.find((n) => n >= 360);
+    return atLeast360 ?? sorted[sorted.length - 1];
+  }
+
+  const under1080 = sorted.filter((n) => n <= 1080);
+  if (under1080.length > 0) return under1080[under1080.length - 1];
+  return sorted[sorted.length - 1];
+}
+
+/** Build the progressive MP4/WebM playback URL for a ready living video print. */
+export function buildVideoUrl(
+  cdnBase: string,
+  videoCdnBase: string | null | undefined,
+  photo: {
+    mediaType?: 'image' | 'video';
+    storagePath: string;
+    videoProvider?: 'local' | 'bunny_stream' | null;
+    videoStatus?: 'ready' | 'processing' | 'failed';
+    videoResolutions?: readonly number[];
+  },
+  tier: 'album' | 'print',
+): string | null {
+  if (photo.mediaType !== 'video') return null;
+  if ((photo.videoStatus ?? 'ready') !== 'ready') return null;
+
+  if (photo.videoProvider === 'bunny_stream') {
+    if (!videoCdnBase) return null;
+    const res = selectVideoResolution(photo.videoResolutions, tier);
+    if (res === null) return null;
+    return `${normalizeCdnBase(videoCdnBase)}${normalizePath(photo.storagePath)}/play_${res}p.mp4`;
+  }
+
+  return buildRawUrl(cdnBase, photo.storagePath);
+}

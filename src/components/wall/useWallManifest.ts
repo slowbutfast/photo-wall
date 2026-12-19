@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { withBase } from '@/lib/basePath';
-import { buildLodUrl } from '@/lib/cdn/lodUrl';
+import { buildLodUrl, buildVideoUrl, resolvePosterStoragePath } from '@/lib/cdn/lodUrl';
 import type { WallAlbum, WallPhoto, WallSummary } from '@/lib/layout/types';
 import { useWallStore } from '@/store/useWallStore';
 
@@ -40,8 +40,10 @@ export interface WallManifestView {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  /** Longest-edge URL for a photo (LOD buckets `256 / 800 / 2048`). */
+  /** Longest-edge URL for a photo or video poster (LOD buckets `256 / 800 / 2048`). */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Playback URL for a ready living video print (`album` or `print` tier), or `null`. */
+  videoUrl: (photo: WallPhoto, tier: 'album' | 'print') => string | null;
 }
 
 export function useWallManifest(
@@ -116,13 +118,20 @@ export function useWallManifest(
 
   const lodUrl = useCallback(
     (photo: WallPhoto, longestEdge: number) => {
+      const storagePath = resolvePosterStoragePath(photo);
       // CDN-less fixtures (inline demo images) and absolute URLs pass through.
-      if (photo.storagePath.startsWith('data:') || /^https?:\/\//.test(photo.storagePath)) {
-        return photo.storagePath;
+      if (storagePath.startsWith('data:') || /^https?:\/\//.test(storagePath)) {
+        return storagePath;
       }
-      return buildLodUrl(wall.cdnBase, photo.storagePath, longestEdge, photo.aspectRatio);
+      return buildLodUrl(wall.cdnBase, storagePath, longestEdge, photo.aspectRatio);
     },
     [wall.cdnBase],
+  );
+
+  const videoUrl = useCallback(
+    (photo: WallPhoto, tier: 'album' | 'print') =>
+      buildVideoUrl(wall.cdnBase, wall.videoCdnBase, photo, tier),
+    [wall.cdnBase, wall.videoCdnBase],
   );
 
   return {
@@ -134,6 +143,7 @@ export function useWallManifest(
     error,
     refresh,
     lodUrl,
+    videoUrl,
   };
 }
 

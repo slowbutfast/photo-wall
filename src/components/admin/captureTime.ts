@@ -283,10 +283,91 @@ function readWebpCaptureTime(bytes: Uint8Array): CaptureTime | null {
   return null;
 }
 
+const MP4_EPOCH_MS = Date.UTC(1904, 0, 1, 0, 0, 0);
+const MIN_VALID_CAPTURE_MS = Date.UTC(1970, 0, 1, 0, 0, 0);
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function formatUtcCaptureKey(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < MIN_VALID_CAPTURE_MS) return null;
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}`;
+}
+
+function readU64BE(bytes: Uint8Array, offset: number): number {
+  return readUint32BE(bytes, offset) * 0x100000000 + readUint32BE(bytes, offset + 4);
+}
+
 /**
- * Reads the capture time from a JPEG, PNG or WebP byte head. Returns `null` when
- * the timestamp is missing, malformed or the container is unsupported — never
- * throws.
+ * Scans an ISO BMFF slice (head or tail) for `moov -> mvhd` creation time.
+ * Works directly on `mvhd` boxes even if `moov` header was outside the tail slice
+ * when scanning a trailing `moov` fallback buffer.
+ */
+function readIsoBmffCaptureTime(bytes: Uint8Array): CaptureTime | null {
+  const findMvhd = (start: number, end: number): CaptureTime | null => {
+    let offset = start;
+    while (offset + 8 <= end) {
+      const size32 = readUint32BE(bytes, offset);
+      const type = asciiAt(bytes, offset + 4, 4);
+      if (!type) return null;
+      const boxEnd =
+        size32 === 0
+          ? end
+          : size32 === 1 && offset + 16 <= end
+            ? offset + readU64BE(bytes, offset + 8)
+            : offset + size32;
+      const payloadStart = size32 === 1 ? offset + 16 : offset + 8;
+      if (size32 < 8 && size32 !== 0 && size32 !== 1) return null;
+
+      if (type === 'moov') {
+        const inner = findMvhd(payloadStart, Math.min(end, boxEnd));
+        if (inner) return inner;
+      } else if (type === 'mvhd' && payloadStart + 20 <= end) {
+        const version = bytes[payloadStart];
+        const seconds =
+          version === 1 && payloadStart + 24 <= end
+            ? readU64BE(bytes, payloadStart + 4)
+            : readUint32BE(bytes, payloadStart + 4);
+        if (seconds > 0) {
+          const key = formatUtcCaptureKey(MP4_EPOCH_MS + seconds * 1000);
+          if (key) return { key, subSec: 0 };
+        }
+        return null;
+      }
+
+      if (boxEnd <= offset || boxEnd > end) break;
+      offset = boxEnd;
+    }
+    return null;
+  };
+
+  if (bytes.length >= 12 && asciiAt(bytes, 4, 4) === 'ftyp') {
+    return findMvhd(0, bytes.length);
+  }
+  // Tail fallback buffer may start mid-mdat: scan for 'moov' box directly.
+  for (let i = 0; i + 16 <= bytes.length; i += 1) {
+    if (
+      bytes[i + 4] === 0x6d &&
+      bytes[i + 5] === 0x6f &&
+      bytes[i + 6] === 0x6f &&
+      bytes[i + 7] === 0x76
+    ) {
+      const size = readUint32BE(bytes, i);
+      if (size >= 16 && i + size <= bytes.length) {
+        const found = findMvhd(i, i + size);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads the capture time from a JPEG, PNG, WebP, or ISO BMFF (MP4/MOV/M4V) byte
+ * slice. Returns `null` when the timestamp is missing, malformed or the
+ * container is unsupported — never throws.
  */
 export function readCaptureTime(bytes: Uint8Array): CaptureTime | null {
   try {
@@ -309,7 +390,7 @@ export function readCaptureTime(bytes: Uint8Array): CaptureTime | null {
     if (bytes.length >= 12 && asciiAt(bytes, 0, 4) === 'RIFF' && asciiAt(bytes, 8, 4) === 'WEBP') {
       return readWebpCaptureTime(bytes);
     }
-    return null;
+    return readIsoBmffCaptureTime(bytes);
   } catch {
     return null;
   }
@@ -395,16 +476,31 @@ function looksLikeJpegOrPng(head: Uint8Array): boolean {
   );
 }
 
+function looksLikeIsoBmff(head: Uint8Array): boolean {
+  return head.length >= 12 && asciiAt(head, 4, 4) === 'ftyp';
+}
+
 /**
  * Reads the bytes needed to find a file's capture time. JPEG and PNG only need
  * the head, because their metadata precedes the image data; WebP needs the
- * whole file because its `EXIF` chunk trails the bitstream.
+ * whole file because its `EXIF` chunk trails the bitstream; MP4/MOV/M4V reads
+ * the head (`256 KiB`) and falls back to the tail (`256 KiB`) when `moov`
+ * trails `mdat` — never loading multi-MB video bodies into memory.
  */
 export async function readCaptureBytes(file: File): Promise<Uint8Array> {
   const head = new Uint8Array(await file.slice(0, MAGIC_BYTES).arrayBuffer());
   if (looksLikeWebp(head)) return new Uint8Array(await file.arrayBuffer());
   if (looksLikeJpegOrPng(head)) {
     return new Uint8Array(await file.slice(0, MAX_HEAD_BYTES).arrayBuffer());
+  }
+  if (looksLikeIsoBmff(head)) {
+    const headSlice = new Uint8Array(await file.slice(0, MAX_HEAD_BYTES).arrayBuffer());
+    if (readIsoBmffCaptureTime(headSlice)) return headSlice;
+    if (file.size > MAX_HEAD_BYTES) {
+      const tailStart = Math.max(0, file.size - MAX_HEAD_BYTES);
+      return new Uint8Array(await file.slice(tailStart, file.size).arrayBuffer());
+    }
+    return headSlice;
   }
   return head;
 }

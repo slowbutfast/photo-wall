@@ -44,6 +44,8 @@ export interface FolderContents {
 
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 
+const SUPPORTED_VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'webm', 'm4v']);
+
 const VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv', 'ogv']);
 
 /**
@@ -74,6 +76,14 @@ export function isImageFileName(name: string): boolean {
 
 export function isVideoFileName(name: string): boolean {
   return VIDEO_EXTENSIONS.has(extensionOf(name));
+}
+
+export function isSupportedVideoFileName(name: string): boolean {
+  return SUPPORTED_VIDEO_EXTENSIONS.has(extensionOf(name));
+}
+
+export function isSupportedMediaFileName(name: string): boolean {
+  return isImageFileName(name) || isSupportedVideoFileName(name);
 }
 
 function normalizePath(path: string): string {
@@ -138,6 +148,23 @@ export async function readEntryTree(
   return entries;
 }
 
+/** Partition a file list into supported images+videos and skipped unsupported files. */
+export function collectMediaFromEntries(entries: DroppedFile[]): {
+  media: DroppedFile[];
+  skipped: string[];
+} {
+  const media: DroppedFile[] = [];
+  const skipped: string[] = [];
+  for (const entry of entries) {
+    if (isSupportedMediaFileName(entry.relativePath)) {
+      media.push(entry);
+    } else {
+      skipped.push(entry.relativePath);
+    }
+  }
+  return { media, skipped };
+}
+
 /** Partition a file list into supported images and skipped non-images. */
 export function collectImagesFromEntries(entries: DroppedFile[]): {
   images: DroppedFile[];
@@ -196,8 +223,8 @@ export async function readDroppedFolders(
     if (file) entries.push({ relativePath: normalizePath(file.name), file });
   }
 
-  const { images, skipped } = collectImagesFromEntries(entries);
-  const groups = groupByLeafFolder(images);
+  const { media, skipped } = collectMediaFromEntries(entries);
+  const groups = groupByLeafFolder(media);
 
   for (const skippedPath of skipped) {
     const folder = leafFolderName(skippedPath);

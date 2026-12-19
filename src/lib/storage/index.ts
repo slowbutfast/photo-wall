@@ -2,6 +2,11 @@ import { withBase } from '@/lib/basePath';
 import { normalizeCdnBase } from '@/lib/cdn/lodUrl';
 
 import { BunnyStorageAdapter } from './bunny';
+import {
+  BunnyStreamClient,
+  isBunnyStreamConfigured,
+  type BunnyStreamApi,
+} from './bunnyStream';
 import { LocalStorageAdapter } from './local';
 import type { StorageAdapter } from './types';
 
@@ -9,6 +14,7 @@ export const LOCAL_CDN_BASE = withBase('/api/local-uploads');
 
 let adapter: StorageAdapter | null = null;
 let adapterForTesting: StorageAdapter | null = null;
+let bunnyStreamForTesting: BunnyStreamApi | null = null;
 
 export function getLocalUploadDir(): string {
   return process.env.LOCAL_UPLOAD_DIR ?? './data/uploads';
@@ -61,6 +67,41 @@ export function getCdnBase(): string {
     return normalizeCdnBase(base);
   }
   return LOCAL_CDN_BASE;
+}
+
+export type VideoStorageMode = 'bunny_stream' | 'local';
+
+/**
+ * Active video pipeline mode: Bunny Stream when all three `BUNNY_STREAM_*`
+ * variables are configured, else local disk (dev/self-hosted).
+ */
+export function getVideoStorageMode(): VideoStorageMode {
+  return isBunnyStreamConfigured(process.env) ? 'bunny_stream' : 'local';
+}
+
+/** Normalized Bunny Stream Pull Zone origin/base, or `null` when unconfigured. */
+export function getVideoCdnBase(): string | null {
+  const host = process.env.BUNNY_STREAM_CDN_HOST?.trim();
+  if (!host || !isBunnyStreamConfigured(process.env)) return null;
+  return normalizeCdnBase(host);
+}
+
+/** Server-only Bunny Stream API client, or `null` when unconfigured. */
+export function getBunnyStreamClient(): BunnyStreamApi | null {
+  if (bunnyStreamForTesting) return bunnyStreamForTesting;
+  if (!isBunnyStreamConfigured(process.env)) return null;
+  return new BunnyStreamClient({
+    libraryId: process.env.BUNNY_STREAM_LIBRARY_ID!.trim(),
+    apiKey: process.env.BUNNY_STREAM_API_KEY!.trim(),
+  });
+}
+
+export function setBunnyStreamClientForTesting(next: BunnyStreamApi | null): void {
+  bunnyStreamForTesting = next;
+}
+
+export function resetBunnyStreamClientForTesting(): void {
+  bunnyStreamForTesting = null;
 }
 
 export function setStorageAdapterForTesting(next: StorageAdapter | null): void {

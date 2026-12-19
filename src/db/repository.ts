@@ -346,6 +346,15 @@ export async function getPhoto(id: string): Promise<Photo | null> {
   return photo ?? null;
 }
 
+export async function listPhotosForAlbum(albumId: string): Promise<Photo[]> {
+  const db = await getDb();
+  return db
+    .select()
+    .from(photos)
+    .where(eq(photos.albumId, albumId))
+    .orderBy(asc(photos.sortOrder), asc(photos.createdAt));
+}
+
 export interface CreatePhotoInput {
   id: string;
   albumId: string;
@@ -358,6 +367,13 @@ export interface CreatePhotoInput {
   dominantColor: string | null;
   thumbHash: string | null;
   sortOrder: number;
+  mediaType?: Photo['mediaType'];
+  posterPath?: string | null;
+  videoProvider?: Photo['videoProvider'];
+  videoProviderId?: string | null;
+  videoStatus?: Photo['videoStatus'];
+  videoResolutions?: string | null;
+  durationSec?: number | null;
 }
 
 export async function insertPhoto(input: CreatePhotoInput): Promise<Photo> {
@@ -366,6 +382,8 @@ export async function insertPhoto(input: CreatePhotoInput): Promise<Photo> {
     .insert(photos)
     .values({
       ...input,
+      mediaType: input.mediaType ?? 'image',
+      videoStatus: input.videoStatus ?? 'ready',
       status: 'active',
       createdAt: new Date(),
     })
@@ -373,7 +391,21 @@ export async function insertPhoto(input: CreatePhotoInput): Promise<Photo> {
   return created;
 }
 
-export type PhotoPatch = Partial<Pick<Photo, 'title' | 'caption' | 'sortOrder' | 'status'>>;
+export type PhotoPatch = Partial<
+  Pick<
+    Photo,
+    | 'title'
+    | 'caption'
+    | 'sortOrder'
+    | 'status'
+    | 'videoStatus'
+    | 'videoResolutions'
+    | 'width'
+    | 'height'
+    | 'aspectRatio'
+    | 'durationSec'
+  >
+>;
 
 export async function updatePhoto(id: string, patch: PhotoPatch): Promise<Photo | null> {
   const db = await getDb();
@@ -458,7 +490,23 @@ export interface AdminPhotoDto {
   sortOrder: number;
   title: string | null;
   caption: string | null;
+  mediaType: Photo['mediaType'];
+  posterPath: string | null;
+  videoProvider: Photo['videoProvider'];
+  videoStatus: Photo['videoStatus'];
+  videoResolutions: number[];
+  durationSec: number | null;
   createdAt: string;
+}
+
+export function parseStoredResolutions(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  const seen = new Set<number>();
+  for (const part of raw.split(',')) {
+    const parsed = Number.parseInt(part.trim(), 10);
+    if (Number.isFinite(parsed) && parsed > 0) seen.add(parsed);
+  }
+  return [...seen].sort((a, b) => a - b);
 }
 
 export function toAdminPhotoDto(photo: Photo): AdminPhotoDto {
@@ -475,6 +523,12 @@ export function toAdminPhotoDto(photo: Photo): AdminPhotoDto {
     sortOrder: photo.sortOrder,
     title: photo.title,
     caption: photo.caption,
+    mediaType: photo.mediaType,
+    posterPath: photo.posterPath,
+    videoProvider: photo.videoProvider,
+    videoStatus: photo.videoStatus,
+    videoResolutions: parseStoredResolutions(photo.videoResolutions),
+    durationSec: photo.durationSec,
     createdAt: photo.createdAt.toISOString(),
   };
 }

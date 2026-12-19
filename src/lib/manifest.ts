@@ -1,10 +1,14 @@
 import { cacheTag } from 'next/cache';
 
-import { listAlbumsWithPhotos, listPublishedAlbumsWithPhotos } from '@/db/repository';
+import {
+  listAlbumsWithPhotos,
+  listPublishedAlbumsWithPhotos,
+  parseStoredResolutions,
+} from '@/db/repository';
 import type { WallAlbumRecord } from '@/db/repository';
 import { computeWallGridPositions } from '@/lib/layout/islandLayout';
 import type { AlbumStatus, WallAlbum, WallPhoto, WallSummary } from '@/lib/layout/types';
-import { getCdnBase } from '@/lib/storage';
+import { getCdnBase, getVideoCdnBase } from '@/lib/storage';
 
 /**
  * Build a compact wall manifest from album records: derived 3-column world
@@ -41,6 +45,12 @@ function toWallSummary(
       dominantColor: photo.dominantColor,
       thumbHash: photo.thumbHash,
       sortOrder: photo.sortOrder,
+      mediaType: photo.mediaType,
+      posterPath: photo.posterPath,
+      videoProvider: photo.videoProvider,
+      videoStatus: photo.videoStatus,
+      videoResolutions: parseStoredResolutions(photo.videoResolutions),
+      durationSec: photo.durationSec,
     }));
 
     albums.push({
@@ -69,7 +79,7 @@ function toWallSummary(
     });
   }
 
-  return { cdnBase: getCdnBase(), albums };
+  return { cdnBase: getCdnBase(), videoCdnBase: getVideoCdnBase(), albums };
 }
 
 /**

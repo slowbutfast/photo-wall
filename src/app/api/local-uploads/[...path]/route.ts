@@ -1,6 +1,8 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import sharp from 'sharp';
 
@@ -124,9 +126,92 @@ function originalResponse(body: Uint8Array, target: string): Response {
   });
 }
 
+interface ByteRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Parse a single RFC 9110 byte range (`bytes=start-end`, `bytes=start-`, or
+ * `bytes=-suffix`). Returns `'invalid'` when unsatisfiable/out of bounds or
+ * `null` when absent/unsupported multi-range.
+ */
+function parseRangeHeader(header: string | null, totalSize: number): ByteRange | 'invalid' | null {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match) return null;
+  const [, rawStart, rawEnd] = match;
+  if (rawStart === '' && rawEnd === '') return 'invalid';
+  if (totalSize <= 0) return 'invalid';
+
+  if (rawStart === '') {
+    const suffix = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return 'invalid';
+    const start = Math.max(0, totalSize - suffix);
+    return { start, end: totalSize - 1 };
+  }
+
+  const start = Number.parseInt(rawStart, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= totalSize) return 'invalid';
+
+  if (rawEnd === '') return { start, end: totalSize - 1 };
+
+  const end = Number.parseInt(rawEnd, 10);
+  if (!Number.isFinite(end) || end < start) return 'invalid';
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
+function streamOriginalResponse(target: string, totalSize: number, rangeHeader: string | null): Response {
+  const parsed = parseRangeHeader(rangeHeader, totalSize);
+  const contentType = contentTypeForPath(target);
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  };
+
+  if (parsed === 'invalid') {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        ...baseHeaders,
+        'Content-Range': `bytes */${totalSize}`,
+      },
+    });
+  }
+
+  if (parsed) {
+    const stream = Readable.toWeb(
+      createReadStream(target, { start: parsed.start, end: parsed.end }),
+    ) as ReadableStream<Uint8Array>;
+    return new Response(stream, {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        'Content-Range': `bytes ${parsed.start}-${parsed.end}/${totalSize}`,
+        'Content-Length': String(parsed.end - parsed.start + 1),
+      },
+    });
+  }
+
+  const stream = Readable.toWeb(createReadStream(target)) as ReadableStream<Uint8Array>;
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      'Content-Length': String(totalSize),
+    },
+  });
+}
+
 /**
  * Streams locally stored uploads (`next start` freezes `public/` at build time,
  * so files must be served through a route handler).
+ *
+ * Canonical non-derivative files support RFC 9110 HTTP `Range` requests
+ * (`206 Partial Content`, `Accept-Ranges: bytes`, `416`) so Safari/WebKit can
+ * stream and loop local videos without loading multi-MB payloads into RAM.
  *
  * `?width=256|800|2048` (or `?height=`) serves a disk-cached derivative built
  * on demand with `sharp`. The sanitized original stays canonical and is never
@@ -143,22 +228,25 @@ export async function GET(
   const target = resolveLocalUploadPath(uploadRoot, segments ?? []);
   if (!target) return notFound();
 
-  let original: Buffer;
+  let fileSize: number;
   try {
-    original = await readFile(target);
+    const info = await stat(target);
+    if (!info.isFile()) return notFound();
+    fileSize = info.size;
   } catch {
     return notFound();
   }
 
+  const rangeHeader = request.headers.get('range');
   const extension = target.split('.').pop()?.toLowerCase() ?? '';
   const derivative = parseDerivative(new URL(request.url).searchParams);
   const wantsDerivative = derivative.width !== null || derivative.height !== null;
   if (!wantsDerivative || !DERIVABLE_EXTENSIONS.has(extension)) {
-    return originalResponse(original, target);
+    return streamOriginalResponse(target, fileSize, rangeHeader);
   }
 
   const cachePath = derivativePath(uploadRoot, target, derivative);
-  if (!cachePath) return originalResponse(original, target);
+  if (!cachePath) return streamOriginalResponse(target, fileSize, rangeHeader);
 
   const contentType = contentTypeForExtension(outputExtension(target));
 
@@ -167,6 +255,13 @@ export async function GET(
     return imageResponse(cached, contentType);
   } catch {
     // Cache miss: build the derivative below.
+  }
+
+  let original: Buffer;
+  try {
+    original = await readFile(target);
+  } catch {
+    return notFound();
   }
 
   let derivativeBytes: Buffer;

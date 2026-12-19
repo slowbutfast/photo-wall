@@ -104,3 +104,49 @@ describe('buildContentSecurityPolicy (dev / no CDN)', () => {
     expect(d.get('frame-ancestors')).toBe("'none'");
   });
 });
+
+describe('buildContentSecurityPolicy video media-src & Bunny Stream upload', () => {
+  const publicPolicy = buildContentSecurityPolicy({
+    cdnOrigin: 'https://cdn.gregory-lazatin.com',
+    videoCdnOrigin: 'https://vz-12345.b-cdn.net',
+    isDev: false,
+    allowYoutubeApi: false,
+    allowBunnyStreamUpload: false,
+  });
+  const studioPolicy = buildContentSecurityPolicy({
+    cdnOrigin: 'https://cdn.gregory-lazatin.com',
+    videoCdnOrigin: 'https://vz-12345.b-cdn.net',
+    isDev: false,
+    allowYoutubeApi: true,
+    allowBunnyStreamUpload: true,
+  });
+
+  it('allows video CDN in media-src while keeping public connect-src strict', () => {
+    const d = directives(publicPolicy);
+    expect(d.get('media-src')).toBe(
+      "'self' blob: https://cdn.gregory-lazatin.com https://vz-12345.b-cdn.net",
+    );
+    expect(d.get('connect-src')).toBe("'self'");
+    expect(publicPolicy).not.toContain('https://video.bunnycdn.com');
+  });
+
+  it('allows Bunny Stream TUS endpoint in Studio connect-src only', () => {
+    const d = directives(studioPolicy);
+    expect(d.get('media-src')).toBe(
+      "'self' blob: https://cdn.gregory-lazatin.com https://vz-12345.b-cdn.net",
+    );
+    expect(d.get('connect-src')).toBe("'self' https://video.bunnycdn.com");
+    expect(d.get('frame-ancestors')).toBe("'none'");
+  });
+
+  it('deduplicates videoCdnOrigin when it matches cdnOrigin', () => {
+    const d = directives(
+      buildContentSecurityPolicy({
+        cdnOrigin: 'https://cdn.example.com',
+        videoCdnOrigin: 'https://cdn.example.com',
+        isDev: false,
+      }),
+    );
+    expect(d.get('media-src')).toBe("'self' blob: https://cdn.example.com");
+  });
+});
