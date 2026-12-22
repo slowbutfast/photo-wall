@@ -1148,10 +1148,27 @@
   pointer-events: none;
 }
 
+.playground-wall-root .photo-window .photo-sprite-img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.playground-wall-root .photo-window .photo-img {
+  position: relative;
+  z-index: 1;
+}
+
 .playground-wall-root .photo-paper-grain {
   display: block;
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   opacity: 0.26;
   mix-blend-mode: soft-light;
@@ -1162,6 +1179,7 @@
   display: block;
   position: absolute;
   inset: -65%;
+  z-index: 3;
   pointer-events: none;
   opacity: var(--sheen-intensity);
   mix-blend-mode: screen;

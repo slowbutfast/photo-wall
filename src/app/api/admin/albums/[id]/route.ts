@@ -11,6 +11,7 @@ import {
   type AlbumPatch,
 } from '@/db/repository';
 import { guardAdminMutation, jsonResponse, requireAdmin } from '@/lib/auth';
+import { rebuildAlbumContactSheet } from '@/lib/cdn/contactSheetBuilder';
 import { getCdnBase } from '@/lib/storage';
 import { purgeAlbumTombstone } from '@/lib/storage/deletions';
 
@@ -162,6 +163,17 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
 
   const updated = await updateAlbum(id, patch);
   if (!updated) return jsonResponse({ error: 'not_found' }, 404);
+
+  if (
+    updated.status === 'published' &&
+    (album.status !== 'published' || !updated.contactSheetPath)
+  ) {
+    try {
+      await rebuildAlbumContactSheet(id);
+    } catch {
+      // Contact-sheet builds are best-effort; the wall falls back to per-photo LOD.
+    }
+  }
 
   revalidateTag('wall', { expire: 0 });
 

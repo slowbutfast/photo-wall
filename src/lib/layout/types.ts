@@ -45,6 +45,7 @@ export interface WallAlbum {
   dateLabel: string | null;
   locationLabel: string | null;
   soundtrack: WallSoundtrack | null;
+  contactSheetPath?: string | null;
   photos: WallPhoto[];
 }
 

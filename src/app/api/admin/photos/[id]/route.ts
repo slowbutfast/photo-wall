@@ -1,6 +1,7 @@
 import { revalidateTag } from 'next/cache';
 
 import {
+  getAlbum,
   getPhoto,
   markPhotoDeleting,
   toAdminPhotoDto,
@@ -8,6 +9,7 @@ import {
   type PhotoPatch,
 } from '@/db/repository';
 import { guardAdminMutation, jsonResponse } from '@/lib/auth';
+import { rebuildAlbumContactSheet } from '@/lib/cdn/contactSheetBuilder';
 import { purgePhotoTombstone } from '@/lib/storage/deletions';
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -90,6 +92,15 @@ export async function DELETE(request: Request, context: RouteContext): Promise<R
   } catch {
     revalidateTag('wall', { expire: 0 });
     return jsonResponse({ error: 'storage_delete_failed', tombstone: true }, 502);
+  }
+
+  const parentAlbum = await getAlbum(photo.albumId);
+  if (parentAlbum?.status === 'published') {
+    try {
+      await rebuildAlbumContactSheet(photo.albumId);
+    } catch {
+      // Contact-sheet builds are best-effort; the wall falls back to per-photo LOD.
+    }
   }
 
   revalidateTag('wall', { expire: 0 });

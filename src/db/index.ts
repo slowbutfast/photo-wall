@@ -42,6 +42,58 @@ async function ensureDatabaseDirectory(url: string): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true });
 }
 
+const REQUIRED_ALBUM_TEXT_COLUMNS = ['contact_sheet_path', 'contact_sheet_hash'] as const;
+
+function isDuplicateColumnError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    const message =
+      current instanceof Error
+        ? current.message
+        : typeof current === 'object' &&
+            'message' in current &&
+            typeof (current as { message?: unknown }).message === 'string'
+          ? (current as { message: string }).message
+          : '';
+    if (/duplicate column name/i.test(message)) return true;
+    current =
+      typeof current === 'object' && 'cause' in current
+        ? (current as { cause?: unknown }).cause
+        : null;
+  }
+  return false;
+}
+
+/**
+ * Ensures additive `albums` columns exist even when a shared preview database
+ * already carries a newer `__drizzle_migrations.created_at` row from another
+ * branch (which causes Drizzle's timestamp-only migrator to skip older entries)
+ * or when two parallel build workers race on the same `ALTER TABLE`.
+ */
+async function ensureAlbumContactSheetColumns(
+  client: ReturnType<typeof createClient>,
+): Promise<void> {
+  const info = await client.execute('PRAGMA table_info("albums")');
+  const rows = info?.rows;
+  if (!Array.isArray(rows) || rows.length === 0) return;
+
+  const existing = new Set<string>();
+  for (const row of rows) {
+    const name =
+      Array.isArray(row) ? row[1] : (row as Record<string, unknown> | null | undefined)?.name;
+    if (typeof name === 'string') existing.add(name);
+  }
+
+  for (const column of REQUIRED_ALBUM_TEXT_COLUMNS) {
+    if (existing.has(column)) continue;
+    try {
+      await client.execute(`ALTER TABLE \`albums\` ADD \`${column}\` text`);
+    } catch (error) {
+      if (!isDuplicateColumnError(error)) throw error;
+    }
+  }
+}
+
 /**
  * Creates a LibSQL connection with foreign keys enforced, then applies the
  * checked-in Drizzle migrations so fresh databases (including `file::memory:`
@@ -52,7 +104,12 @@ export async function createDatabase({ url, authToken }: DatabaseConfig): Promis
   const client = createClient({ url, authToken });
   await client.execute('PRAGMA foreign_keys = ON');
   const db = drizzle(client, { schema });
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  try {
+    await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  } catch (error) {
+    if (!isDuplicateColumnError(error)) throw error;
+  }
+  await ensureAlbumContactSheetColumns(client);
   return db;
 }
 

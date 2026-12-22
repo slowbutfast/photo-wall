@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { withBase } from '@/lib/basePath';
-import { buildLodUrl } from '@/lib/cdn/lodUrl';
+import { buildLodUrl, buildRawUrl } from '@/lib/cdn/lodUrl';
 import type { WallAlbum, WallPhoto, WallSummary } from '@/lib/layout/types';
 import { useWallStore } from '@/store/useWallStore';
 
@@ -42,6 +42,8 @@ export interface WallManifestView {
   refresh: () => Promise<void>;
   /** Longest-edge URL for a photo (LOD buckets `256 / 800 / 2048`). */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Raw public URL of an album's baked contact sheet, or `null` when absent. */
+  contactSheetUrl: (album: WallAlbum) => string | null;
 }
 
 export function useWallManifest(
@@ -125,6 +127,12 @@ export function useWallManifest(
     [wall.cdnBase],
   );
 
+  const contactSheetUrl = useCallback(
+    (album: WallAlbum): string | null =>
+      album.contactSheetPath ? buildRawUrl(wall.cdnBase, album.contactSheetPath) : null,
+    [wall.cdnBase],
+  );
+
   return {
     albums,
     cdnBase: wall.cdnBase,
@@ -134,6 +142,7 @@ export function useWallManifest(
     error,
     refresh,
     lodUrl,
+    contactSheetUrl,
   };
 }
 

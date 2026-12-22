@@ -16,13 +16,15 @@
  * computed transform and sheen every rAF, so it needs no changes here.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type CSSProperties } from 'react';
 
+import type { ContactSheetTile } from '@/lib/cdn/contactSheetLayout';
 import type { WallPhoto } from '@/lib/layout/types';
 import { useWallStore } from '@/store/useWallStore';
 
 import type { TiltVector } from './gyroTilt';
 import { prefetchPrintImage } from './printImagePrefetch';
+import { decodeThumbHashDataUrl } from './thumbHashCache';
 import type { GyroPermissionRequester, GyroSubscribe } from './useGyroTilt';
 import { PRINT_FOCUS_LOD_WIDTH, type ZoomTier } from './zoomTier';
 
@@ -35,6 +37,10 @@ export interface FramedPrintProps {
   frameSize: { width: number; height: number };
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
   lodWidth: number;
+  /** Raw URL of the album contact sheet; enables the single-request sprite. */
+  contactSheetUrl?: string | null;
+  /** Exact tile geometry in that contact sheet for this photo. */
+  sheetTile?: ContactSheetTile | null;
   tier: ZoomTier;
   scale: number;
   focused: boolean;
@@ -63,6 +69,8 @@ export default function FramedPrint({
   frameSize,
   lodUrl,
   lodWidth,
+  contactSheetUrl = null,
+  sheetTile = null,
   tier,
   scale,
   focused,
@@ -77,6 +85,19 @@ export default function FramedPrint({
   const frameRef = useRef<HTMLButtonElement>(null);
   // Stable store action: reading it never re-renders the print.
   const toggleGlare = useWallStore((store) => store.toggleGlare);
+  const sprite =
+    !focused && contactSheetUrl && sheetTile
+      ? { url: contactSheetUrl, tile: sheetTile }
+      : null;
+  const showPhotoImg = !sprite || lodWidth >= 800 || focused;
+  const thumbHashUrl = photo.thumbHash ? decodeThumbHashDataUrl(photo.thumbHash) : null;
+  const windowStyle: CSSProperties = {};
+  if (photo.dominantColor) windowStyle.backgroundColor = photo.dominantColor;
+  if (thumbHashUrl) {
+    windowStyle.backgroundImage = `url("${thumbHashUrl}")`;
+    windowStyle.backgroundSize = 'cover';
+    windowStyle.backgroundPosition = 'center';
+  }
 
   /** Undo every gyro-written inline style so CSS and the mouse path own them again. */
   const resetGyroStyles = useCallback(() => {
@@ -238,16 +259,34 @@ export default function FramedPrint({
         aria-label={`${albumTitle}, print ${index + 1}`}
         title={`${albumTitle}, print ${index + 1}`}
       >
-        <span className="photo-window">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            className="photo-img"
-            src={lodUrl(photo, focused ? PRINT_FOCUS_LOD_WIDTH : lodWidth)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-          />
+        <span className="photo-window" style={windowStyle}>
+          {sprite ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              className="photo-sprite-img"
+              src={sprite.url}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              style={{
+                width: `${sprite.tile.cssWidthPct}%`,
+                height: `${sprite.tile.cssHeightPct}%`,
+                transform: `translate3d(${sprite.tile.cssTranslateXPct}%, ${sprite.tile.cssTranslateYPct}%, 0)`,
+              }}
+            />
+          ) : null}
+          {showPhotoImg ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              className="photo-img"
+              src={lodUrl(photo, focused ? PRINT_FOCUS_LOD_WIDTH : lodWidth)}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+            />
+          ) : null}
           <span className="photo-paper-grain" />
           <span className="photo-sheen" />
         </span>

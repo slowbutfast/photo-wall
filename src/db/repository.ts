@@ -298,6 +298,8 @@ export type AlbumPatch = Partial<
     | 'soundtrackArtist'
     | 'soundtrackTitle'
     | 'soundtrackDurationSec'
+    | 'contactSheetPath'
+    | 'contactSheetHash'
   >
 >;
 
@@ -406,6 +408,7 @@ export interface AdminAlbumDto {
   cameraName: string | null;
   dateLabel: string | null;
   locationLabel: string | null;
+  contactSheetPath: string | null;
   soundtrack: {
     videoId: string;
     artist: string | null;
@@ -430,6 +433,7 @@ export function toAdminAlbumDto(album: Album, photoCount: number): AdminAlbumDto
     cameraName: album.cameraName,
     dateLabel: album.dateLabel,
     locationLabel: album.locationLabel,
+    contactSheetPath: album.contactSheetPath,
     soundtrack:
       album.youtubeVideoId === null
         ? null

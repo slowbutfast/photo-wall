@@ -11,6 +11,7 @@ import {
   toAdminPhotoDto,
 } from '@/db/repository';
 import { guardAdminMutation, jsonResponse } from '@/lib/auth';
+import { rebuildAlbumContactSheet } from '@/lib/cdn/contactSheetBuilder';
 import { MAX_PHOTOS_PER_ALBUM } from '@/lib/layout/islandLayout';
 import { getStorageAdapter } from '@/lib/storage';
 import {
@@ -165,6 +166,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       // Cleanup is best-effort; the tombstone sweep does not cover orphans.
     }
     return jsonResponse({ error: 'database_write_failed' }, 500);
+  }
+
+  if (album.status === 'published') {
+    try {
+      await rebuildAlbumContactSheet(albumId);
+    } catch {
+      // Contact-sheet builds are best-effort; the wall falls back to per-photo LOD.
+    }
   }
 
   revalidateTag('wall', { expire: 0 });

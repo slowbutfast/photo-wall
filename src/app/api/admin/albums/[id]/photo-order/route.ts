@@ -1,7 +1,8 @@
 import { revalidateTag } from 'next/cache';
 
-import { reorderAlbumPhotos } from '@/db/repository';
+import { getAlbum, reorderAlbumPhotos } from '@/db/repository';
 import { guardAdminMutation, jsonResponse } from '@/lib/auth';
+import { rebuildAlbumContactSheet } from '@/lib/cdn/contactSheetBuilder';
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -48,6 +49,15 @@ export async function PUT(request: Request, context: RouteContext): Promise<Resp
       { error: 'order_stale', activePhotoIds: result.activePhotoIds },
       409,
     );
+  }
+
+  const album = await getAlbum(id);
+  if (album?.status === 'published') {
+    try {
+      await rebuildAlbumContactSheet(id);
+    } catch {
+      // Contact-sheet builds are best-effort; the wall falls back to per-photo LOD.
+    }
   }
 
   revalidateTag('wall', { expire: 0 });

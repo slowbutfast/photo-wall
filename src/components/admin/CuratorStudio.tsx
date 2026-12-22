@@ -107,6 +107,9 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [editorDraft, setEditorDraft] = useState<AlbumEditorDraft | null>(null);
+  const [rebuildingSheets, setRebuildingSheets] = useState(false);
+  const [sheetsNotice, setSheetsNotice] = useState<string | null>(null);
+  const [sheetsError, setSheetsError] = useState<string | null>(null);
 
   const manualMood = useWallStore((state) => state.manualMood);
   const setManualMood = useWallStore((state) => state.setManualMood);
@@ -397,6 +400,9 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
         dateLabel: editorDraft.dateLabel,
         locationLabel: editorDraft.locationLabel,
         soundtrack: editorDraft.soundtrack,
+        // Unsaved album edits reorder photos locally; bypass the persisted
+        // contact sheet so the preview reflects the live draggable order.
+        contactSheetPath: null,
         photos,
       };
     });
@@ -434,6 +440,43 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
     window.location.assign(withBase('/admin/login'));
   };
 
+  const handleRebuildContactSheets = async () => {
+    if (rebuildingSheets) return;
+    setRebuildingSheets(true);
+    setSheetsError(null);
+    setSheetsNotice(null);
+    try {
+      const response = await fetch(withBase('/api/admin/contact-sheets/rebuild'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (response.status === 401 || response.status === 403) {
+        window.location.assign(withBase('/admin/login'));
+        return;
+      }
+      if (!response.ok) {
+        setSheetsError(`Rebuild failed (${response.status}).`);
+        return;
+      }
+      const result = (await response.json()) as {
+        rebuilt?: number;
+        skipped?: number;
+        failed?: number;
+      };
+      const rebuilt = result.rebuilt ?? 0;
+      const skipped = result.skipped ?? 0;
+      const failed = result.failed ?? 0;
+      setSheetsNotice(`Rebuilt ${rebuilt}, skipped ${skipped}, failed ${failed}.`);
+      await manifest.refresh();
+    } catch {
+      setSheetsError('Rebuild failed (network error).');
+    } finally {
+      setRebuildingSheets(false);
+    }
+  };
+
   const handleRetryDeletions = async () => {
     setRetrying(true);
     try {
@@ -462,6 +505,7 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
           <GalleryCanvas
             albums={previewAlbums}
             lodUrl={manifest.lodUrl}
+            contactSheetUrl={manifest.contactSheetUrl}
             theme={theme}
             mode="preview"
             selectedAlbumId={selectedAlbumId}
@@ -713,6 +757,33 @@ export default function CuratorStudio({ initialMood }: CuratorStudioProps) {
                   </button>
                 ))}
               </div>
+            </section>
+
+            <section className="admin-section">
+              <div className="admin-section-header">
+                <h2 className="studio-panel-title">Album Contact Sheets</h2>
+                <button
+                  type="button"
+                  className="admin-button"
+                  disabled={rebuildingSheets}
+                  onClick={() => void handleRebuildContactSheets()}
+                >
+                  {rebuildingSheets ? 'Rebuilding…' : 'Rebuild Contact Sheets'}
+                </button>
+              </div>
+              <p className="admin-note">
+                Backfills a cached WebP contact sheet for every published album missing one.
+              </p>
+              {sheetsNotice ? (
+                <p className="admin-note" role="status">
+                  {sheetsNotice}
+                </p>
+              ) : null}
+              {sheetsError ? (
+                <p className="admin-error" role="alert">
+                  {sheetsError}
+                </p>
+              ) : null}
             </section>
 
             <section className="admin-section">

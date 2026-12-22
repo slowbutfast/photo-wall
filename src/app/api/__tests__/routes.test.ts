@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -19,6 +20,7 @@ import { PUT as putPhotoOrder } from '@/app/api/admin/albums/[id]/photo-order/ro
 import { POST as uploadPhoto } from '@/app/api/admin/albums/[id]/photos/route';
 import { PUT as putAlbumOrder } from '@/app/api/admin/album-order/route';
 import { GET as listAlbums, POST as createAlbumRoute } from '@/app/api/admin/albums/route';
+import { POST as rebuildContactSheets } from '@/app/api/admin/contact-sheets/rebuild/route';
 import { DELETE as logout, GET as authStatus, POST as login } from '@/app/api/admin/auth/route';
 import { POST as retryDeletions } from '@/app/api/admin/deletions/retry/route';
 import { GET as getWallPreview } from '@/app/api/admin/wall-preview/route';
@@ -298,6 +300,7 @@ const uploadRoot = path.join(scratchRoot, 'uploads');
 
 let db: Database;
 let storage: LocalStorageAdapter;
+let validJpeg: Buffer;
 
 beforeAll(async () => {
   await mkdir(scratchRoot, { recursive: true });
@@ -305,6 +308,16 @@ beforeAll(async () => {
   setDbForTesting(db);
   storage = new LocalStorageAdapter(uploadRoot);
   setStorageAdapterForTesting(storage);
+  validJpeg = await sharp({
+    create: {
+      width: 240,
+      height: 160,
+      channels: 3,
+      background: { r: 92, g: 128, b: 164 },
+    },
+  })
+    .jpeg({ quality: 80 })
+    .toBuffer();
 });
 
 afterAll(async () => {
@@ -1395,6 +1408,180 @@ describe('PUT /api/admin/album-order', () => {
       jsonRequest('/api/admin/album-order', 'PUT', { albumIds: [42] }, { cookie }),
     );
     expect(response.status).toBe(400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Album contact sheets
+// ---------------------------------------------------------------------------
+
+describe('album contact sheets', () => {
+  async function withLocalUploadDir<T>(run: () => Promise<T>): Promise<T> {
+    const previous = process.env.LOCAL_UPLOAD_DIR;
+    process.env.LOCAL_UPLOAD_DIR = uploadRoot;
+    try {
+      return await run();
+    } finally {
+      if (previous === undefined) delete process.env.LOCAL_UPLOAD_DIR;
+      else process.env.LOCAL_UPLOAD_DIR = previous;
+    }
+  }
+
+  function storedSheetPath(sheetPath: string): string {
+    return path.join(uploadRoot, sheetPath.replace(/^\/+/, ''));
+  }
+
+  async function albumSheetState(albumId: string) {
+    const album = await getAlbum(albumId);
+    return {
+      path: album?.contactSheetPath ?? null,
+      hash: album?.contactSheetHash ?? null,
+    };
+  }
+
+  it('builds a WebP contact sheet when a draft is published', async () => {
+    await withLocalUploadDir(async () => {
+      const cookie = await loginCookie();
+      const album = await createAlbum(cookie, { title: 'Sheet publish', expectedCount: 1 });
+      const uploaded = await uploadOne(cookie, album.id, uuidv7(), validJpeg);
+      expect(uploaded.status).toBe(201);
+      expect((await albumSheetState(album.id)).path).toBeNull();
+
+      const response = await publish(cookie, album.id);
+      expect(response.status).toBe(200);
+
+      const state = await albumSheetState(album.id);
+      expect(state.path).toMatch(
+        new RegExp(`^/albums/${album.id}/sheet-[0-9a-f]{12}\\.webp$`),
+      );
+      expect(state.hash).toMatch(/^[0-9a-f]{12}$/);
+      expect(state.path).toContain(`sheet-${state.hash}.webp`);
+
+      const bytes = await readFile(storedSheetPath(state.path!));
+      const metadata = await sharp(bytes).metadata();
+      expect(metadata.format).toBe('webp');
+      expect(metadata.width).toBe(256);
+      expect(metadata.height).toBe(256);
+
+      const wall = await getWall();
+      const manifest = (await wall.json()) as {
+        albums: Array<{ id: string; contactSheetPath?: string | null }>;
+      };
+      expect(manifest.albums.find((entry) => entry.id === album.id)?.contactSheetPath).toBe(
+        state.path,
+      );
+
+      const { revalidateTag } = await import('next/cache');
+      expect(vi.mocked(revalidateTag)).toHaveBeenCalledWith('wall', { expire: 0 });
+    });
+  });
+
+  it('refreshes the contact sheet when adding, reordering and deleting photos on a published album', async () => {
+    await withLocalUploadDir(async () => {
+      const cookie = await loginCookie();
+      const album = await createAlbum(cookie, { title: 'Published mutations', expectedCount: 2 });
+      const photo1 = (await (await uploadOne(cookie, album.id, uuidv7(), validJpeg)).json()) as {
+        id: string;
+      };
+      const photo2 = (await (await uploadOne(cookie, album.id, uuidv7(), validJpeg)).json()) as {
+        id: string;
+      };
+      expect((await publish(cookie, album.id)).status).toBe(200);
+      const initial = await albumSheetState(album.id);
+      expect(initial.path).not.toBeNull();
+      await expect(stat(storedSheetPath(initial.path!))).resolves.toBeDefined();
+
+      // Add a third photo to the published album.
+      const added = await uploadOne(cookie, album.id, uuidv7(), validJpeg);
+      expect(added.status).toBe(201);
+      const afterAdd = await albumSheetState(album.id);
+      expect(afterAdd.path).not.toBe(initial.path);
+      await expect(stat(storedSheetPath(afterAdd.path!))).resolves.toBeDefined();
+      await expect(stat(storedSheetPath(initial.path!))).rejects.toThrow();
+
+      // Reorder the three active photos.
+      const photo3 = (await added.json()) as { id: string };
+      const reorder = await photoOrderRequest(cookie, album.id, [
+        photo3.id,
+        photo2.id,
+        photo1.id,
+      ]);
+      expect(reorder.status).toBe(200);
+      const afterReorder = await albumSheetState(album.id);
+      expect(afterReorder.path).not.toBe(afterAdd.path);
+      await expect(stat(storedSheetPath(afterReorder.path!))).resolves.toBeDefined();
+      await expect(stat(storedSheetPath(afterAdd.path!))).rejects.toThrow();
+
+      // Delete one photo from the published album.
+      const deleted = await deletePhoto(
+        jsonRequest(`/api/admin/photos/${photo2.id}`, 'DELETE', undefined, { cookie }),
+        { params: Promise.resolve({ id: photo2.id }) },
+      );
+      expect(deleted.status).toBe(200);
+      const afterDelete = await albumSheetState(album.id);
+      expect(afterDelete.path).not.toBe(afterReorder.path);
+      await expect(stat(storedSheetPath(afterDelete.path!))).resolves.toBeDefined();
+      await expect(stat(storedSheetPath(afterReorder.path!))).rejects.toThrow();
+    });
+  });
+
+  it('guards the rebuild endpoint and backfills missing sheets with optional force', async () => {
+    await withLocalUploadDir(async () => {
+      const anonymous = await rebuildContactSheets(
+        jsonRequest('/api/admin/contact-sheets/rebuild', 'POST', {}),
+      );
+      expect(anonymous.status).toBe(401);
+
+      const crossOrigin = await rebuildContactSheets(
+        jsonRequest('/api/admin/contact-sheets/rebuild', 'POST', {}, {
+          origin: 'https://evil.example',
+          host: 'localhost:3000',
+        }),
+      );
+      expect(crossOrigin.status).toBe(403);
+
+      const cookie = await loginCookie();
+      const albumIds: string[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const album = await createAlbum(cookie, {
+          title: `Backfill ${index}`,
+          expectedCount: 1,
+        });
+        expect((await uploadOne(cookie, album.id, uuidv7(), validJpeg)).status).toBe(201);
+        expect((await publish(cookie, album.id)).status).toBe(200);
+        albumIds.push(album.id);
+      }
+
+      // Two published albums lose their sheet pointers; the third stays built.
+      await updateAlbum(albumIds[0], { contactSheetPath: null, contactSheetHash: null });
+      await updateAlbum(albumIds[1], { contactSheetPath: null, contactSheetHash: null });
+      const builtBefore = await albumSheetState(albumIds[2]);
+      expect(builtBefore.path).not.toBeNull();
+
+      const { revalidateTag } = await import('next/cache');
+      vi.mocked(revalidateTag).mockClear();
+
+      const backfill = await rebuildContactSheets(
+        jsonRequest('/api/admin/contact-sheets/rebuild', 'POST', {}, { cookie }),
+      );
+      expect(backfill.status).toBe(200);
+      await expect(backfill.json()).resolves.toEqual({ rebuilt: 2, skipped: 1, failed: 0 });
+      expect(vi.mocked(revalidateTag)).toHaveBeenCalledWith('wall', { expire: 0 });
+
+      for (const albumId of albumIds) {
+        const state = await albumSheetState(albumId);
+        expect(state.path).toMatch(
+          new RegExp(`^/albums/${albumId}/sheet-[0-9a-f]{12}\\.webp$`),
+        );
+        await expect(stat(storedSheetPath(state.path!))).resolves.toBeDefined();
+      }
+
+      const forced = await rebuildContactSheets(
+        jsonRequest('/api/admin/contact-sheets/rebuild', 'POST', { force: true }, { cookie }),
+      );
+      expect(forced.status).toBe(200);
+      await expect(forced.json()).resolves.toEqual({ rebuilt: 3, skipped: 0, failed: 0 });
+    });
   });
 });
 

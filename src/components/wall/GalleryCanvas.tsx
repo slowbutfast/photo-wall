@@ -52,6 +52,7 @@ import {
   type Bounds,
   type CameraState,
 } from '@/lib/camera/cameraMath';
+import { computeContactSheetLayout } from '@/lib/cdn/contactSheetLayout';
 import {
   CELL_SIZE,
   ISLAND_PADDING,
@@ -85,7 +86,7 @@ import { islandRectStyle } from './islandPlacement';
 import { fitFrameInCell, resolveMacroMosaicPalette } from './macroMosaic';
 import type { PlacardMaterial } from './placardMaterial';
 import { useGyroTilt, type GyroPermissionRequester, type GyroSubscribe } from './useGyroTilt';
-import { visibleIslands } from './visibleIslands';
+import { computeCullMargin, visibleIslands } from './visibleIslands';
 import {
   PRINT_FOCUS_LOD_WIDTH,
   resolveProjectedLodWidth,
@@ -167,12 +168,19 @@ export function commitZoomTier(
   return tier;
 }
 
+/** Clear the committed tier after a synchronous initial camera snap. */
+function resetCommittedTier(ref: { current: ZoomTier | undefined }): void {
+  ref.current = undefined;
+}
+
 export type GalleryCanvasMode = 'public' | 'preview';
 
 export interface GalleryCanvasProps {
   albums: readonly WallAlbum[];
   /** Longest-edge LOD URL builder bound to the manifest's CDN base. */
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
+  /** Raw URL resolver for each album's baked contact sheet, or `null`. */
+  contactSheetUrl?: (album: WallAlbum) => string | null;
   theme: PlaygroundTheme;
   /** `public` is read-only; `preview` marks drafts and reports selection. */
   mode?: GalleryCanvasMode;
@@ -247,6 +255,7 @@ function albumPhotoFrameRight(album: WallAlbum): number {
 export default function GalleryCanvas({
   albums: rawAlbums,
   lodUrl,
+  contactSheetUrl,
   theme,
   mode = 'public',
   selectedAlbumId = null,
@@ -301,6 +310,8 @@ export default function GalleryCanvas({
   const overlayWakeRef = useRef<(() => void) | null>(null);
 
   const [viewport, setViewport] = useState({ width: 1, height: 1, dpr: 1 });
+  const [viewportMeasured, setViewportMeasured] = useState(false);
+  const [initialEntrySnapped, setInitialEntrySnapped] = useState(false);
   const [snapshot, setSnapshot] = useState<CameraState>({ ...DEFAULT_CAMERA });
   const [containerTier, setContainerTier] = useState<ZoomTier>('album');
 
@@ -404,7 +415,7 @@ export default function GalleryCanvas({
   // Emits imperatively (no setState per sensor tick) to subscribed prints.
   const gyro = useGyroTilt(tier, focusedPhotoId);
   const visible = useMemo(
-    () => visibleIslands(snapshot, viewport, placements, 3),
+    () => visibleIslands(snapshot, viewport, placements, computeCullMargin(snapshot, viewport)),
     [snapshot, viewport, placements],
   );
 
@@ -485,9 +496,12 @@ export default function GalleryCanvas({
         view.dpr,
         maxThumbDprRef.current,
       );
-      const visibleIds = visibleIslands(camera, view, placementsRef.current, 3).map(
-        (entry) => entry.id,
-      );
+      const visibleIds = visibleIslands(
+        camera,
+        view,
+        placementsRef.current,
+        computeCullMargin(camera, view),
+      ).map((entry) => entry.id);
       const snapshotKey = buildSnapshotKey(zoomTier, nextLodWidth, cssScale, visibleIds);
 
       if (
@@ -579,6 +593,7 @@ export default function GalleryCanvas({
           ? previous
           : next,
       );
+      if (rect.width > 1 && rect.height > 1) setViewportMeasured(true);
     };
 
     measure();
@@ -656,10 +671,14 @@ export default function GalleryCanvas({
   );
 
   // Initial load + Overview/0 framing. Resize, mood and manifest refresh never
-  // re-fire it; only `overviewNonce` (Overview click / `0`) does.
+  // re-fire it; only `overviewNonce` (Overview click / `0`) does. The first
+  // measured Overview entry snaps synchronously to Row 0 instead of sweeping
+  // from DEFAULT_CAMERA; explicit Overview/0 clicks keep the 620ms flyTo.
   useEffect(() => {
+    if (!viewportMeasured) return;
     if (viewMode !== 'overview' || albums.length === 0) return;
     if (entryNonceRef.current === overviewNonce) return;
+    const initialSnap = entryNonceRef.current === null && overviewNonce === 0;
     entryNonceRef.current = overviewNonce;
 
     const aspect = viewportRef.current.width / Math.max(1, viewportRef.current.height);
@@ -685,9 +704,21 @@ export default function GalleryCanvas({
         ? includeTitleSign(rowBounds, rowPlacements, { columnGutter: titleColumnGutter, contentRight })
         : rowBounds;
     const framed = frameBounds(bounds, ENTRY_PADDING);
-    flyTo({ ...framed, y: framed.y - bounds.height * 0.14 }, 620);
+    const target = { ...framed, y: framed.y - bounds.height * 0.14 };
+    if (initialSnap) {
+      cameraRef.current = { ...target };
+      targetRef.current = { ...target };
+      flightRef.current = null;
+      resetCommittedTier(committedTierRef);
+      applyCamera();
+      setSnapshot({ ...target });
+      setInitialEntrySnapped(true);
+    } else {
+      flyTo(target, 620);
+      setInitialEntrySnapped(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [albums.length, mode, overviewNonce, titleColumnGutter, viewMode]);
+  }, [albums.length, mode, overviewNonce, titleColumnGutter, viewMode, viewportMeasured]);
 
   useEffect(() => {
     const album = albums.find((candidate) => candidate.id === focusedAlbumId);
@@ -1016,6 +1047,11 @@ export default function GalleryCanvas({
     viewport.dpr,
     maxThumbDpr,
   );
+  // Hold island mounts until the first measured Overview frame has snapped its
+  // camera, so the `{1, 1}` / DEFAULT_CAMERA render can never fetch.
+  const canMountIslands =
+    viewportMeasured &&
+    (albums.length === 0 || viewMode !== 'overview' || initialEntrySnapped);
 
   // Full-resolution URL of the focused print, plus neighbour prefetch so Prev /
   // Next lands on an already-decoded image.
@@ -1047,58 +1083,62 @@ export default function GalleryCanvas({
       <div className="wall-world" ref={worldRef}>
         {titleSignPosition ? <ExhibitionTitleSign {...titleSignPosition} /> : null}
         <div className="wings-container">
-          {albums.map((album) => {
-            const visibleAlbum = visible.some((entry) => entry.id === album.id);
-            if (!visibleAlbum) return null;
-            const lightingForAlbum = lightingByAlbum.get(album.id);
-            const isDraft = mode === 'preview' && album.status === 'draft';
-            const isSelected = selectedAlbumId === album.id;
-            return (
-              <div
-                key={album.id}
-                className={`album-island${isDraft ? ' is-draft' : ''}${isSelected ? ' is-selected' : ''}`}
-                data-tier={tier}
-                data-album-id={album.id}
-                data-status={album.status}
-                style={{
-                  left: worldXToCssLeft(album.position.x),
-                  top: worldYToCssTop(album.position.y),
-                  width: album.bounds.width * 100,
-                  height: album.bounds.height * 100,
-                }}
-              >
-                {tier === 'macro' ? (
-                  <MacroIsland
-                    album={album}
-                    lodUrl={lodUrl}
-                    palette={mosaicPalette}
-                    onSelect={() => {
-                      if (wasDragged()) return;
-                      selectAlbum(album.id);
+          {canMountIslands
+            ? albums.map((album) => {
+                if (!visible.some((entry) => entry.id === album.id)) return null;
+                const lightingForAlbum = lightingByAlbum.get(album.id);
+                const isDraft = mode === 'preview' && album.status === 'draft';
+                const isSelected = selectedAlbumId === album.id;
+                const albumContactSheetUrl = contactSheetUrl?.(album) ?? null;
+                return (
+                  <div
+                    key={album.id}
+                    className={`album-island${isDraft ? ' is-draft' : ''}${isSelected ? ' is-selected' : ''}`}
+                    data-tier={tier}
+                    data-album-id={album.id}
+                    data-status={album.status}
+                    style={{
+                      left: worldXToCssLeft(album.position.x),
+                      top: worldYToCssTop(album.position.y),
+                      width: album.bounds.width * 100,
+                      height: album.bounds.height * 100,
                     }}
-                  />
-                ) : (
-                  <AlbumTier
-                    album={album}
-                    lodUrl={lodUrl}
-                    lodWidth={lodWidth}
-                    tier={tier}
-                    scale={scale}
-                    focusedPhotoId={focusedAlbumId === album.id ? focusedPhotoId : null}
-                    albumFocused={focusedAlbumId === album.id}
-                    placardMaterial={placardMaterial}
-                    lighting={lightingForAlbum}
-                    isDraft={isDraft}
-                    onSelectAlbum={selectAlbum}
-                    onSelectPhoto={enterPrint}
-                    wasDragged={wasDragged}
-                    gyroSubscribe={gyro.subscribe}
-                    requestGyroPermission={gyro.requestGyroPermission}
-                  />
-                )}
-              </div>
-            );
-          })}
+                  >
+                    {tier === 'macro' ? (
+                      <MacroIsland
+                        album={album}
+                        lodUrl={lodUrl}
+                        palette={mosaicPalette}
+                        contactSheetUrl={albumContactSheetUrl}
+                        onSelect={() => {
+                          if (wasDragged()) return;
+                          selectAlbum(album.id);
+                        }}
+                      />
+                    ) : (
+                      <AlbumTier
+                        album={album}
+                        lodUrl={lodUrl}
+                        lodWidth={lodWidth}
+                        contactSheetUrl={albumContactSheetUrl}
+                        tier={tier}
+                        scale={scale}
+                        focusedPhotoId={focusedAlbumId === album.id ? focusedPhotoId : null}
+                        albumFocused={focusedAlbumId === album.id}
+                        placardMaterial={placardMaterial}
+                        lighting={lightingForAlbum}
+                        isDraft={isDraft}
+                        onSelectAlbum={selectAlbum}
+                        onSelectPhoto={enterPrint}
+                        wasDragged={wasDragged}
+                        gyroSubscribe={gyro.subscribe}
+                        requestGyroPermission={gyro.requestGyroPermission}
+                      />
+                    )}
+                  </div>
+                );
+              })
+            : null}
         </div>
       </div>
       <PrintSharpOverlay
@@ -1126,6 +1166,7 @@ interface AlbumTierProps {
   album: WallAlbum;
   lodUrl: (photo: WallPhoto, longestEdge: number) => string;
   lodWidth: number;
+  contactSheetUrl: string | null;
   tier: ZoomTier;
   scale: number;
   focusedPhotoId: string | null;
@@ -1146,6 +1187,7 @@ function AlbumTier({
   album,
   lodUrl,
   lodWidth,
+  contactSheetUrl,
   tier,
   scale,
   focusedPhotoId,
@@ -1162,6 +1204,10 @@ function AlbumTier({
   const grid = useMemo(
     () => computeAlbumGrid(album.photos.length, album.gridColumns, album.soundtrack !== null),
     [album.photos.length, album.gridColumns, album.soundtrack],
+  );
+  const sheetLayout = useMemo(
+    () => (contactSheetUrl ? computeContactSheetLayout(album.photos) : null),
+    [album.photos, contactSheetUrl],
   );
 
   const placardPlaced = islandRectStyle(album.bounds, grid.placard.x, grid.placard.y, {
@@ -1212,6 +1258,8 @@ function AlbumTier({
               frameSize={{ width: frame.width * 100, height: frame.height * 100 }}
               lodUrl={lodUrl}
               lodWidth={lodWidth}
+              contactSheetUrl={contactSheetUrl}
+              sheetTile={sheetLayout?.tiles[index] ?? null}
               tier={tier}
               scale={scale}
               focused={focused}

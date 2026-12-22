@@ -18,7 +18,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rgbaToThumbHash } from 'thumbhash';
 
+import { computeContactSheetLayout } from '@/lib/cdn/contactSheetLayout';
 import type { WallAlbum, WallPhoto, WallSoundtrack } from '@/lib/layout/types';
 import { PLAYGROUND_THEMES } from '@/lib/lighting/playgroundTheme';
 
@@ -242,13 +244,23 @@ function createFakeContext(): FakeContext {
 let container: HTMLDivElement;
 let root: Root | null = null;
 
-async function render(album: WallAlbum, palette?: ReturnType<typeof paletteOf>): Promise<void> {
+async function render(
+  album: WallAlbum,
+  palette?: ReturnType<typeof paletteOf>,
+  contactSheetUrl: string | null = null,
+): Promise<void> {
   if (!root) root = createRoot(container);
   const current = root;
   const activePalette = palette ?? NEUTRAL_PALETTE;
   await act(async () => {
     current.render(
-      <MacroIsland album={album} lodUrl={lodUrl} palette={activePalette} onSelect={() => {}} />,
+      <MacroIsland
+        album={album}
+        lodUrl={lodUrl}
+        palette={activePalette}
+        contactSheetUrl={contactSheetUrl}
+        onSelect={() => {}}
+      />,
     );
   });
 }
@@ -383,6 +395,77 @@ describe('MacroIsland mosaic', () => {
     expect(previous.isConnected).toBe(false);
     expect(previous.width).toBe(0);
     expect(next.width).toBeGreaterThan(0);
+  });
+
+  it('paints dominantColor cells synchronously without waiting for any image', async () => {
+    const base = makeAlbum('dominant', 4);
+    const album: WallAlbum = {
+      ...base,
+      photos: base.photos.map((photo, index) =>
+        index === 0 ? { ...photo, dominantColor: '#123456' } : photo,
+      ),
+    };
+    await render(album);
+    const context = contextFor();
+
+    expect(context.fillStyleLog).toContain('#123456');
+    expect(context.drawImage).not.toHaveBeenCalled();
+  });
+
+  it('paints decoded ThumbHash cells synchronously from manifest data', async () => {
+    const width = 4;
+    const height = 4;
+    const rgba = new Uint8Array(width * height * 4).fill(128);
+    const thumbHash = Buffer.from(rgbaToThumbHash(width, height, rgba)).toString('base64');
+    const base = makeAlbum('thumbhash', 4);
+    const album: WallAlbum = {
+      ...base,
+      photos: base.photos.map((photo) => ({ ...photo, thumbHash })),
+    };
+    await render(album);
+    const context = contextFor();
+
+    expect(context.drawImage).toHaveBeenCalledTimes(4);
+    expect(context.drawImage.mock.calls[0][0]).toBeInstanceOf(HTMLCanvasElement);
+  });
+
+  it('loads exactly one shared contact-sheet Image and blits every cell from it', async () => {
+    const album = makeAlbum('contact-sheet', 20);
+    const url = '/photos/api/local-uploads/albums/contact-sheet/sheet-abc123def456.webp';
+    await render(album, undefined, url);
+
+    expect(FakeImage.created).toHaveLength(1);
+    expect(FakeImage.created[0].src).toBe(url);
+    const context = contextFor();
+    expect(context.drawImage).not.toHaveBeenCalled();
+
+    const image = FakeImage.created[0];
+    await act(async () => {
+      image.onload?.();
+    });
+
+    const layout = computeContactSheetLayout(album.photos);
+    expect(context.drawImage).toHaveBeenCalledTimes(album.photos.length);
+    expect(context.drawImage).toHaveBeenNthCalledWith(
+      1,
+      image,
+      layout.tiles[0].x,
+      layout.tiles[0].y,
+      layout.tiles[0].width,
+      layout.tiles[0].height,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number),
+    );
+  });
+
+  it('falls back to per-photo 256px requests only when contactSheetUrl is null', async () => {
+    const album = makeAlbum('fallback', 20);
+    await render(album, undefined, null);
+
+    expect(FakeImage.created).toHaveLength(album.photos.length);
+    for (const image of FakeImage.created) expect(image.src).toMatch(/\/256\.jpg$/);
   });
 });
 
